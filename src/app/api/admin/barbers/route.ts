@@ -1,0 +1,69 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getServerSession } from "next-auth/next";
+import pool from "@/lib/db";
+
+const ADMIN_EMAIL = "vp4886408@gmail.com";
+export const dynamic = 'force-dynamic';
+
+export async function GET() {
+  try {
+    const result = await pool.query(`SELECT * FROM barbers ORDER BY id ASC`);
+    return NextResponse.json({ barbers: result.rows });
+  } catch (error) {
+    return NextResponse.json({ error: "Failed to fetch barbers" }, { status: 500 });
+  }
+}
+
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getServerSession();
+    if (!session || session.user?.email !== ADMIN_EMAIL) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const body = await req.json();
+    const { id, name, title, image_base64, days_off } = body;
+
+    if (id) {
+      // Update existing
+      if (image_base64) {
+        await pool.query(
+          `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4 WHERE id = $5`,
+          [name, title, image_base64, days_off || '', id]
+        );
+      } else {
+        await pool.query(
+          `UPDATE barbers SET name = $1, title = $2, days_off = $3 WHERE id = $4`,
+          [name, title, days_off || '', id]
+        );
+      }
+    } else {
+      // Insert new
+      await pool.query(
+        `INSERT INTO barbers (name, title, image_base64, days_off) VALUES ($1, $2, $3, $4)`,
+        [name, title, image_base64 || null, days_off || '']
+      );
+    }
+    
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return NextResponse.json({ error: "Failed to save barber" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getServerSession();
+    if (!session || session.user?.email !== ADMIN_EMAIL) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id');
+    if (id) {
+      await pool.query(`DELETE FROM barbers WHERE id = $1`, [id]);
+    }
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return NextResponse.json({ error: "Failed to delete barber" }, { status: 500 });
+  }
+}

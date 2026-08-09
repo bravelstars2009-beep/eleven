@@ -1,0 +1,82 @@
+import type { Metadata } from "next";
+import "./globals.css";
+
+export const metadata: Metadata = {
+  title: "Eleven Barbershop",
+  description: "Преміальний барбершоп в Україні. Зручний онлайн-запис до професійних майстрів.",
+};
+
+import { Providers } from "@/components/Providers";
+import { Header } from "@/components/Header";
+import pool from "@/lib/db";
+
+export const dynamic = 'force-dynamic';
+
+export default async function RootLayout({
+  children,
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  let settings: any = {};
+  try {
+    const res = await pool.query(`SELECT key, value FROM site_settings`);
+    settings = res.rows.reduce((acc, row) => {
+      acc[row.key] = row.value;
+      return acc;
+    }, {});
+  } catch (e) {
+    console.error(e);
+  }
+
+  const phone = settings.phone || "+38 (000) 000-00-00";
+  const email = settings.email || "hello@eleven.ua";
+  const address = settings.address || "Україна, Валенберга 12";
+
+  return (
+    <html lang="uk">
+      <head>
+        <link rel="preconnect" href="https://fonts.googleapis.com" />
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet" />
+      </head>
+      <body>
+        <div className="fixed-bg"></div>
+        <div className="fixed-overlay"></div>
+        <Providers>
+          <Header />
+          {children}
+          <footer className="footer">
+            <div className="container">
+              <div className="footer-grid">
+                <div>
+                  <div className="footer-brand">Eleven</div>
+                  <p className="footer-text">
+                    Преміальний барбершоп. Ми створюємо не просто зачіски — ми створюємо стиль, з яким ви відчуваєте себе впевнено.
+                  </p>
+                </div>
+                <div>
+                  <div className="footer-heading">Навігація</div>
+                  <a href="/" className="footer-link">Головна</a>
+                  <a href="/price" className="footer-link">Прайс</a>
+                  <a href="/team" className="footer-link">Команда</a>
+                </div>
+                <div>
+                  <div className="footer-heading">Контакти</div>
+                  <a href={`tel:${phone}`} className="footer-link">{phone}</a>
+                  <a href={`mailto:${email}`} className="footer-link">{email}</a>
+                  <p className="footer-link" style={{ cursor: 'default' }}>{address}</p>
+                </div>
+              </div>
+              <div className="footer-bottom">
+                <span className="footer-copy">© 2025 Eleven Barbershop. Усі права захищено.</span>
+                <a href="https://t.me/MitsuSane" target="_blank" className="footer-copy" style={{ textDecoration: 'none' }}>
+                  Зроблено розробником MitsuSane
+                </a>
+              </div>
+            </div>
+          </footer>
+        </Providers>
+      </body>
+    </html>
+  );
+}
