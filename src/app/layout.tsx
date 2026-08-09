@@ -8,6 +8,7 @@ export const metadata: Metadata = {
 
 import { Providers } from "@/components/Providers";
 import { Header } from "@/components/Header";
+import { InstallPWA } from "@/components/InstallPWA";
 import pool from "@/lib/db";
 
 export const dynamic = 'force-dynamic';
@@ -35,6 +36,8 @@ export default async function RootLayout({
   return (
     <html lang="uk">
       <head>
+        <link rel="manifest" href="/manifest.json" />
+        <meta name="theme-color" content="#0A0A0A" />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
         <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500&display=swap" rel="stylesheet" />
@@ -44,6 +47,7 @@ export default async function RootLayout({
         <div className="fixed-overlay"></div>
         <Providers>
           <Header />
+          <InstallPWA />
           {children}
           <footer className="footer">
             <div className="container">
