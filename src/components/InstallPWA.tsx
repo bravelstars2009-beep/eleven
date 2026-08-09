@@ -19,6 +19,18 @@ export function InstallPWA() {
       // Stash the event so it can be triggered later.
       setDeferredPrompt(e);
       setIsInstallable(true);
+      
+      // Expose globally for Header or Profile buttons
+      (window as any).promptPWAInstall = async () => {
+        const promptEvent = e as any;
+        promptEvent.prompt();
+        const { outcome } = await promptEvent.userChoice;
+        if (outcome === 'accepted') {
+          setIsInstallable(false);
+          setDeferredPrompt(null);
+        }
+      };
+      window.dispatchEvent(new Event("pwa-installable"));
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
