@@ -37,10 +37,10 @@ export function Header() {
   };
   
   return (
-    <header className="header container" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}>
+    <header className="header container">
       <Link href="/" className="logo" style={{ textDecoration: 'none' }}>Eleven</Link>
       
-      <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+      <div className="header-actions">
         
         {canInstall && (
           <button 

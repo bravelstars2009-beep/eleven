@@ -13,24 +13,37 @@ export function InstallPWA() {
       return;
     }
 
-    const handleBeforeInstallPrompt = (e: Event) => {
-      // Prevent Chrome 67 and earlier from automatically showing the prompt
-      e.preventDefault();
-      // Stash the event so it can be triggered later.
-      setDeferredPrompt(e);
-      setIsInstallable(true);
-      
-      // Expose globally for Header or Profile buttons
+    const exposeGlobal = (e: any) => {
       (window as any).promptPWAInstall = async () => {
-        const promptEvent = e as any;
-        promptEvent.prompt();
-        const { outcome } = await promptEvent.userChoice;
+        e.prompt();
+        const { outcome } = await e.userChoice;
         if (outcome === 'accepted') {
           setIsInstallable(false);
           setDeferredPrompt(null);
         }
       };
       window.dispatchEvent(new Event("pwa-installable"));
+    };
+
+    const handleBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+      
+      // Check cooldown
+      const lastDismissed = localStorage.getItem('pwa-prompt-dismissed');
+      if (lastDismissed) {
+        const dismissedAt = parseInt(lastDismissed, 10);
+        const now = Date.now();
+        const ONE_DAY = 24 * 60 * 60 * 1000;
+        if (now - dismissedAt < ONE_DAY) {
+           // Skip showing bottom banner, but still expose global method for Header
+           exposeGlobal(e);
+           return; 
+        }
+      }
+
+      setIsInstallable(true);
+      exposeGlobal(e);
     };
 
     window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
@@ -58,6 +71,11 @@ export function InstallPWA() {
       setIsInstallable(false);
     }
     setDeferredPrompt(null);
+  };
+
+  const dismissPrompt = () => {
+    setIsInstallable(false);
+    localStorage.setItem('pwa-prompt-dismissed', Date.now().toString());
   };
 
   return (
@@ -103,7 +121,7 @@ export function InstallPWA() {
       </button>
       
       <button 
-        onClick={() => setIsInstallable(false)}
+        onClick={dismissPrompt}
         style={{
           background: 'transparent',
           border: 'none',

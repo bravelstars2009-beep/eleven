@@ -264,9 +264,11 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  height: 80px;
+  min-height: 80px;
   position: relative;
   z-index: 100;
+  flex-wrap: wrap;
+  gap: 16px;
 }
 
 .logo {
@@ -278,10 +280,37 @@ body {
   text-transform: uppercase;
 }
 
+.header-actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
 .nav-links {
   display: flex;
   gap: 40px;
   align-items: center;
+}
+
+@media (max-width: 850px) {
+  .header {
+    flex-direction: column;
+    justify-content: center;
+    padding-top: 24px;
+    padding-bottom: 24px;
+    gap: 20px;
+  }
+  .header-actions {
+    flex-direction: column;
+    width: 100%;
+    gap: 20px;
+  }
+  .nav-links {
+    gap: 20px;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+  }
 }
 
 .nav-link {
