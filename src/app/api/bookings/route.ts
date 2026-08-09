@@ -169,6 +169,15 @@ export async function POST(request: Request) {
       [barberId, date, timeSlot, customerName, customerEmail, ipAddress, serviceId, serviceName, servicePrice, duration, endTimeStr]
     );
 
+    // Send Web Push Notification to Admins
+    import('@/lib/push').then(({ sendPushToAdmins }) => {
+      sendPushToAdmins({
+        title: 'Новий запис!',
+        body: `${customerName} записався(лась) на ${date} о ${timeSlot} до майстра ID: ${barberId}. Послуга: ${serviceName || 'Стрижка'}`,
+        url: '/admin'
+      }, barberId);
+    }).catch(e => console.error("Failed to load push module:", e));
+
     return NextResponse.json({ success: true, bookingId: insertRes.rows[0].id });
   } catch (error) {
     console.error('Booking Error:', error);
