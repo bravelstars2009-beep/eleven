@@ -18,7 +18,12 @@ export function Providers({ children }: { children: React.ReactNode }) {
     }
 
     const applyTheme = () => {
-      const savedTheme = localStorage.getItem("eleven-theme");
+      let savedTheme = localStorage.getItem("eleven-theme");
+      if (!savedTheme) {
+        savedTheme = "warm-luxury";
+        localStorage.setItem("eleven-theme", "warm-luxury");
+      }
+      
       document.documentElement.classList.remove("theme-wood", "theme-warm");
       if (savedTheme === "dark-wood") {
         document.documentElement.classList.add("theme-wood");
