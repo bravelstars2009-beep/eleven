@@ -323,10 +323,10 @@ export default function Home() {
                             padding: '12px 10px',
                             textAlign: 'center',
                             border: '1px solid',
-                            borderColor: selectedBarber === b.id ? 'var(--text-dark)' : 'var(--border-dark)',
-                            background: selectedBarber === b.id ? 'var(--text-dark)' : 'transparent',
-                            color: selectedBarber === b.id ? 'var(--bg-light)' : 'var(--text-dark)',
-                            borderRadius: '8px',
+                            borderColor: selectedBarber === b.id ? 'var(--text-primary)' : 'var(--border-light)',
+                            background: selectedBarber === b.id ? 'var(--text-primary)' : 'rgba(255,255,255,0.03)',
+                            color: selectedBarber === b.id ? 'var(--bg-dark)' : 'var(--text-primary)',
+                            borderRadius: '12px',
                             cursor: 'pointer',
                             fontWeight: selectedBarber === b.id ? '600' : '400',
                             transition: 'all 0.3s ease',
@@ -337,10 +337,10 @@ export default function Home() {
                             gap: '8px'
                           }}
                         >
-                          {b.image_base64 && <img src={b.image_base64} alt={b.name} style={{ width: '40px', height: '40px', borderRadius: '50%', objectFit: 'cover' }} />}
+                          {b.image_base64 && <img src={b.image_base64} alt={b.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover' }} />}
                           <div>
-                            <div>{b.name}</div>
-                            <div style={{ fontSize: '10px', opacity: 0.7 }}>{b.title}</div>
+                            <div style={{ fontWeight: 500 }}>{b.name}</div>
+                            <div style={{ fontSize: '10px', color: selectedBarber === b.id ? 'inherit' : 'var(--text-secondary)', marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{b.title}</div>
                           </div>
                         </div>
                       ))}
@@ -350,7 +350,14 @@ export default function Home() {
                   {selectedBarber && (
                     <div className="input-group">
                       <label className="input-label">Процедура (Послуга та тривалість)</label>
-                      <div className="date-picker-scroll">
+                      <div style={{ 
+                        display: 'flex', 
+                        flexDirection: 'column', 
+                        gap: '8px', 
+                        maxHeight: '320px', 
+                        overflowY: 'auto',
+                        paddingRight: '6px'
+                      }} className="custom-scrollbar">
                         {services.map(s => {
                           const isSelected = selectedService?.id === s.id;
                           return (
@@ -358,32 +365,40 @@ export default function Home() {
                               key={s.id}
                               onClick={() => { setSelectedService(s); setSelectedDate(""); setSelectedSlot(""); setAvailableSlots([]); }}
                               style={{
-                                flex: '0 0 auto',
-                                minWidth: '190px',
-                                maxWidth: '240px',
-                                padding: '12px 14px',
+                                padding: '16px',
                                 border: '1px solid',
-                                borderColor: isSelected ? 'var(--text-dark)' : 'var(--border-dark)',
-                                background: isSelected ? 'var(--text-dark)' : 'rgba(255,255,255,0.02)',
-                                color: isSelected ? 'var(--bg-light)' : 'var(--text-dark)',
-                                borderRadius: '10px',
+                                borderColor: isSelected ? 'var(--text-primary)' : 'rgba(255,255,255,0.06)',
+                                background: isSelected ? 'var(--text-primary)' : 'rgba(255,255,255,0.02)',
+                                color: isSelected ? 'var(--bg-dark)' : 'var(--text-primary)',
+                                borderRadius: '12px',
                                 cursor: 'pointer',
-                                fontWeight: isSelected ? '600' : '400',
-                                transition: 'all 0.3s ease',
-                                fontSize: '13px',
+                                transition: 'all 0.2s',
                                 display: 'flex',
-                                flexDirection: 'column',
                                 justifyContent: 'space-between',
-                                gap: '8px'
+                                alignItems: 'center',
+                                gap: '12px'
                               }}
                             >
-                              <div>
-                                <div style={{ fontWeight: 700, lineHeight: 1.3 }}>{s.name}</div>
-                                <div style={{ fontSize: '11px', opacity: 0.8, marginTop: '4px' }}>{s.description?.slice(0, 52)}...</div>
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontWeight: isSelected ? 600 : 500, fontSize: '14px', lineHeight: 1.3 }}>{s.name}</div>
+                                {s.description && (
+                                  <div style={{ fontSize: '11px', opacity: isSelected ? 0.8 : 0.5, marginTop: '4px', lineHeight: 1.4 }}>
+                                    {s.description.length > 70 ? s.description.slice(0, 70) + '...' : s.description}
+                                  </div>
+                                )}
                               </div>
-                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px', paddingTop: '8px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-                                <span style={{ fontWeight: 800 }}>{s.price}</span>
-                                <span style={{ fontSize: '11px', background: 'rgba(255,255,255,0.12)', padding: '2px 6px', borderRadius: '4px' }}>⏱ {s.duration || 60} хв</span>
+                              <div style={{ textAlign: 'right', flexShrink: 0 }}>
+                                <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.price}</div>
+                                <div style={{ 
+                                  fontSize: '11px', 
+                                  background: isSelected ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)', 
+                                  padding: '2px 8px', 
+                                  borderRadius: '6px',
+                                  marginTop: '6px',
+                                  display: 'inline-block'
+                                }}>
+                                  ⏱ {s.duration || 60} хв
+                                </div>
                               </div>
                             </div>
                           );
