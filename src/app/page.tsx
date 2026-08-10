@@ -482,6 +482,9 @@ export default function Home() {
                 ) : (
                   activeBookings.map((b, i) => (
                     <div key={i} className="booking-item">
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)', marginBottom: '8px', textTransform: 'uppercase', letterSpacing: '1px' }}>
+                        ТАЛОН: <span style={{ color: 'var(--text-primary)', fontWeight: 'bold', fontSize: '13px' }}>#{b.id}</span>
+                      </div>
                       <div className="booking-item-date">{b.date} о {b.timeSlot}</div>
                       <div className="booking-item-barber">
                         Барбер: {barbers.find(x => x.id === b.barberId)?.name || b.barberId}
