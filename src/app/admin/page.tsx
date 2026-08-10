@@ -11,7 +11,7 @@ export default function AdminPage() {
   
   const [activeTab, setActiveTab] = useState<"bookings" | "notifications" | "barbers" | "services" | "settings">("bookings");
   
-  const [settings, setSettings] = useState({ phone: '', email: '', address: '', time_slots: '', days_off: '', admin_notify_only_liliya: false });
+  const [settings, setSettings] = useState({ phone: '', email: '', address: '', time_slots: '', days_off: '', admin_notify_only_liliya: false, admin_push_filter: 'all' as string | null });
   const [barbers, setBarbers] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
   const [bookings, setBookings] = useState<any[]>([]);
@@ -37,7 +37,8 @@ export default function AdminPage() {
         address: data.address || '',
         time_slots: data.time_slots || '',
         days_off: data.days_off || '',
-        admin_notify_only_liliya: data.admin_notify_only_liliya === 'true'
+        admin_notify_only_liliya: data.admin_notify_only_liliya === 'true',
+        admin_push_filter: data.admin_push_filter || 'all'
       }));
       // Load barbers
       fetch("/api/admin/barbers").then(r => r.json()).then(data => setBarbers(data.barbers || []));
@@ -507,8 +508,8 @@ export default function AdminPage() {
                     <input 
                       type="radio" 
                       name="serverPushFilter" 
-                      checked={!settings.admin_notify_only_liliya} 
-                      onChange={() => setSettings({...settings, admin_notify_only_liliya: false})} 
+                      checked={settings.admin_push_filter === 'all' || !settings.admin_push_filter} 
+                      onChange={() => setSettings({...settings, admin_push_filter: 'all'})} 
                     />
                     <span>Для всіх майстрів (будь-який новий запис)</span>
                   </label>
@@ -517,11 +518,23 @@ export default function AdminPage() {
                     <input 
                       type="radio" 
                       name="serverPushFilter" 
-                      checked={settings.admin_notify_only_liliya} 
-                      onChange={() => setSettings({...settings, admin_notify_only_liliya: true})} 
+                      checked={settings.admin_push_filter === 'lilya'} 
+                      onChange={() => setSettings({...settings, admin_push_filter: 'lilya'})} 
                     />
                     <span style={{ fontWeight: '600', color: '#f5c542' }}>★ Тільки за Лілю (Топ-Барбер)</span>
                   </label>
+                  
+                  {barbers.map(b => (
+                    <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                      <input 
+                        type="radio" 
+                        name="serverPushFilter" 
+                        checked={settings.admin_push_filter === b.id.toString()} 
+                        onChange={() => setSettings({...settings, admin_push_filter: b.id.toString()})} 
+                      />
+                      <span>Тільки майстер: {b.name} ({b.title})</span>
+                    </label>
+                  ))}
                 </div>
                 
                 <button 

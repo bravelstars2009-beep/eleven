@@ -9,12 +9,19 @@ webpush.setVapidDetails('mailto:hello@eleven.ua', vapidPublicKey, vapidPrivateKe
 export async function sendPushToAdmins(payload: any, barberId: string) {
   try {
     // Check settings
-    const settingsRes = await pool.query(`SELECT value FROM site_settings WHERE key = 'admin_notify_only_liliya'`);
-    const onlyLiliya = settingsRes.rows[0]?.value === 'true';
+    const settingsRes = await pool.query(`SELECT key, value FROM site_settings WHERE key IN ('admin_notify_only_liliya', 'admin_push_filter')`);
+    const settingsMap = Object.fromEntries(settingsRes.rows.map(r => [r.key, r.value]));
+    
+    // Fallback to legacy field if new field is not present
+    let filter = settingsMap.admin_push_filter;
+    if (!filter) {
+      filter = settingsMap.admin_notify_only_liliya === 'true' ? 'lilya' : 'all';
+    }
 
-    // If only Liliya is enabled, and barber is not Liliya (assuming ID 1 is Liliya), skip. 
-    // We will assume '1' is Liliya. If barberId is something else, we return.
-    if (onlyLiliya && barberId.toString() !== '1') {
+    if (filter === 'lilya' && barberId.toString() !== '1') {
+      return;
+    }
+    if (filter !== 'all' && filter !== 'lilya' && barberId.toString() !== filter) {
       return;
     }
 
