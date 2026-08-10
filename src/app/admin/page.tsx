@@ -11,7 +11,7 @@ export default function AdminPage() {
   
   const [activeTab, setActiveTab] = useState<"bookings" | "notifications" | "barbers" | "services" | "settings">("bookings");
   
-  const [settings, setSettings] = useState({ phone: '', email: '', address: '', time_slots: '', days_off: '' });
+  const [settings, setSettings] = useState({ phone: '', email: '', address: '', time_slots: '', days_off: '', admin_notify_only_liliya: false });
   const [barbers, setBarbers] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
   const [bookings, setBookings] = useState<any[]>([]);
@@ -36,7 +36,8 @@ export default function AdminPage() {
         email: data.email || '', 
         address: data.address || '',
         time_slots: data.time_slots || '',
-        days_off: data.days_off || ''
+        days_off: data.days_off || '',
+        admin_notify_only_liliya: data.admin_notify_only_liliya === 'true'
       }));
       // Load barbers
       fetch("/api/admin/barbers").then(r => r.json()).then(data => setBarbers(data.barbers || []));
@@ -152,7 +153,13 @@ export default function AdminPage() {
 
   const filteredBookings = bookingFilter === "all" 
     ? bookings 
-    : bookings.filter(b => b.barberId === bookingFilter || (bookingFilter === "lilya" && (barbers.find(x => x.id === b.barberId)?.name?.toLowerCase().includes('ліл') || b.barberId.toLowerCase().includes('lilya'))));
+    : bookings.filter(b => {
+        const bId = String(b.barberid || b.barberId);
+        if (bookingFilter === "lilya") {
+          return barbers.find(x => String(x.id) === bId)?.name?.toLowerCase().includes('ліл') || bId.toLowerCase().includes('lilya');
+        }
+        return bId === bookingFilter;
+      });
 
   return (
     <main>
@@ -307,49 +314,61 @@ export default function AdminPage() {
                 Записів поки що немає.
               </div>
             ) : (
-              <div style={{ overflowX: 'auto' }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '800px' }}>
+              <div style={{ overflowX: 'auto', paddingBottom: '16px' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', textAlign: 'left', minWidth: '950px' }}>
                   <thead>
                     <tr style={{ borderBottom: '1px solid var(--border-dark)', color: 'var(--text-secondary)', fontSize: '13px' }}>
                       <th style={{ padding: '12px 16px' }}>ID</th>
                       <th style={{ padding: '12px 16px' }}>Клієнт</th>
+                      <th style={{ padding: '12px 16px' }}>Контакти</th>
                       <th style={{ padding: '12px 16px' }}>Майстер</th>
                       <th style={{ padding: '12px 16px' }}>Послуга</th>
                       <th style={{ padding: '12px 16px' }}>Дата / Час</th>
-                      <th style={{ padding: '12px 16px' }}>Тривалість</th>
-                      <th style={{ padding: '12px 16px' }}>Ціна</th>
                       <th style={{ padding: '12px 16px' }}>Статус</th>
+                      <th style={{ padding: '12px 16px' }}>Дії</th>
                     </tr>
                   </thead>
                   <tbody>
                     {filteredBookings.map((b, idx) => {
-                      const barberObj = barbers.find(x => x.id === b.barberId);
-                      const barberName = barberObj ? `${barberObj.name} (${barberObj.title})` : b.barberId;
+                      const barberIdStr = String(b.barberid || b.barberId);
+                      const barberObj = barbers.find(x => String(x.id) === barberIdStr);
+                      const barberName = barberObj ? `${barberObj.name} (${barberObj.title})` : barberIdStr;
                       return (
                         <tr key={b.id} style={{ borderBottom: '1px solid var(--border-dark)', fontSize: '14px' }}>
                           <td style={{ padding: '16px' }}>#{b.id}</td>
                           <td style={{ padding: '16px' }}>
-                            <div style={{ fontWeight: 600 }}>{b.customerName}</div>
-                            <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{b.customerEmail}</div>
+                            <div style={{ fontWeight: 600 }}>{b.customername || b.customerName}</div>
+                          </td>
+                          <td style={{ padding: '16px' }}>
+                            <div style={{ fontSize: '13px' }}>{b.customerphone || '—'}</div>
+                            <div style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>{b.customeremail || b.customerEmail}</div>
                           </td>
                           <td style={{ padding: '16px', fontWeight: 500 }}>{barberName}</td>
                           <td style={{ padding: '16px' }}>
-                            <div>{b.serviceName || "Стрижка"}</div>
+                            <div>{b.servicename || b.serviceName || "Стрижка"}</div>
+                            <div style={{ color: 'var(--text-secondary)', fontSize: '12px' }}>{b.serviceprice || b.servicePrice || '—'} (⏱ {b.duration || 60}хв)</div>
                           </td>
                           <td style={{ padding: '16px' }}>
                             <div style={{ fontWeight: 600 }}>{b.date}</div>
-                            <div style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>о {b.timeSlot} {b.endTime ? `(до ${b.endTime})` : ''}</div>
+                            <div style={{ color: 'var(--text-secondary)', fontSize: '13px' }}>о {b.timeslot || b.timeSlot} {b.endtime || b.endTime ? `(до ${b.endtime || b.endTime})` : ''}</div>
                           </td>
                           <td style={{ padding: '16px' }}>
-                            <span style={{ background: 'rgba(255,255,255,0.08)', padding: '4px 8px', borderRadius: '6px', fontSize: '12px' }}>
-                              ⏱ {b.duration || 60} хв
-                            </span>
-                          </td>
-                          <td style={{ padding: '16px', fontWeight: 600 }}>{b.servicePrice || '—'}</td>
-                          <td style={{ padding: '16px' }}>
-                            <span style={{ background: '#2e7d32', color: 'white', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', textTransform: 'uppercase' }}>
+                            <span style={{ background: b.status === 'active' ? '#2e7d32' : '#d32f2f', color: 'white', padding: '4px 8px', borderRadius: '4px', fontSize: '11px', textTransform: 'uppercase' }}>
                               {b.status}
                             </span>
+                          </td>
+                          <td style={{ padding: '16px' }}>
+                            <button 
+                              onClick={async () => {
+                                if(confirm('Ви впевнені, що хочете видалити цей запис?')) {
+                                  await fetch(`/api/admin/bookings?id=${b.id}`, { method: 'DELETE' });
+                                  fetchBookings(false);
+                                }
+                              }}
+                              style={{ background: 'transparent', border: '1px solid #d32f2f', color: '#d32f2f', padding: '6px 12px', borderRadius: '4px', cursor: 'pointer', fontSize: '12px' }}
+                            >
+                              Скасувати
+                            </button>
                           </td>
                         </tr>
                       );

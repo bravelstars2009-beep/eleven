@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { phone, email, address, time_slots, days_off } = body;
+    const { phone, email, address, time_slots, days_off, admin_notify_only_liliya } = body;
 
     const query = `
       INSERT INTO site_settings (key, value)
@@ -43,7 +43,8 @@ export async function POST(req: NextRequest) {
         ('email', $2),
         ('address', $3),
         ('time_slots', $4),
-        ('days_off', $5)
+        ('days_off', $5),
+        ('admin_notify_only_liliya', $6)
       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value;
     `;
 
@@ -52,7 +53,8 @@ export async function POST(req: NextRequest) {
       email, 
       address, 
       time_slots || "10:00, 11:00, 12:00, 13:00, 14:00, 15:00, 16:00, 17:00, 18:00, 19:00", 
-      days_off || ""
+      days_off || "",
+      admin_notify_only_liliya === true ? 'true' : 'false'
     ]);
     return NextResponse.json({ success: true });
   } catch (error) {

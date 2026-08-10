@@ -15,11 +15,22 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const barberId = searchParams.get('barberId');
 
-    let query = `SELECT * FROM bookings ORDER BY id DESC LIMIT 100`;
+    let query = `
+      SELECT b.*, t.phone as customerPhone 
+      FROM bookings b 
+      LEFT JOIN telegram_links t ON b.customerEmail = t.email 
+      ORDER BY b.id DESC LIMIT 100
+    `;
     let params: any[] = [];
 
     if (barberId && barberId !== 'all') {
-      query = `SELECT * FROM bookings WHERE barberId = $1 ORDER BY id DESC LIMIT 100`;
+      query = `
+        SELECT b.*, t.phone as customerPhone 
+        FROM bookings b 
+        LEFT JOIN telegram_links t ON b.customerEmail = t.email 
+        WHERE b.barberId = $1 
+        ORDER BY b.id DESC LIMIT 100
+      `;
       params = [barberId];
     }
 
@@ -27,5 +38,29 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ bookings: result.rows });
   } catch (error) {
     return NextResponse.json({ error: "Failed to fetch bookings" }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  try {
+    const session = await getServerSession();
+    if (!session || session.user?.email !== ADMIN_EMAIL) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const { searchParams } = new URL(req.url);
+    const id = searchParams.get('id');
+
+    if (!id) {
+      return NextResponse.json({ error: "Missing ID" }, { status: 400 });
+    }
+
+    // Instead of completely deleting, we can update status to 'cancelled' or delete it.
+    // User requested "delete button so there is no trash". We will DELETE it.
+    await pool.query(`DELETE FROM bookings WHERE id = $1`, [id]);
+    
+    return NextResponse.json({ success: true });
+  } catch (error) {
+    return NextResponse.json({ error: "Failed to delete" }, { status: 500 });
   }
 }

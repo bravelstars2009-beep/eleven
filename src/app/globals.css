@@ -297,8 +297,8 @@ body {
     flex-direction: column;
     justify-content: center;
     padding-top: 24px;
-    padding-bottom: 24px;
-    gap: 20px;
+    padding-bottom: 12px;
+    gap: 16px;
   }
   .header-actions {
     flex-direction: column;
@@ -306,10 +306,16 @@ body {
     gap: 20px;
   }
   .nav-links {
-    gap: 20px;
-    flex-wrap: wrap;
-    justify-content: center;
+    gap: 16px;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
     width: 100%;
+    overflow-x: auto;
+    padding-bottom: 8px;
+    -webkit-overflow-scrolling: touch;
+  }
+  .hide-on-mobile {
+    display: none !important;
   }
 }
 
