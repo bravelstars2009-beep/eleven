@@ -508,7 +508,7 @@ export default function Home() {
                       </div>
                       <div className="booking-item-date">{b.date} о {b.timeSlot}</div>
                       <div className="booking-item-barber">
-                        Барбер: {barbers.find(x => x.id === b.barberId)?.name || b.barberId}
+                        Барбер: {barbers.find(x => String(x.id) === String(b.barberId))?.name || b.barberId}
                       </div>
                       <button onClick={() => cancelBooking(b.id)} className="btn-outline" style={{ padding: '10px 20px', fontSize: '10px' }}>
                         <span>Скасувати</span>
