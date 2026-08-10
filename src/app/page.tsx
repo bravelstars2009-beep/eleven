@@ -54,6 +54,9 @@ export default function Home() {
   const [isVerified, setIsVerified] = useState(false);
   const [verifyCode, setVerifyCode] = useState("");
   const [isCheckingVerify, setIsCheckingVerify] = useState(true);
+  
+  const [heroTitle, setHeroTitle] = useState("Твій стиль.<br/><em>Твої правила.</em>");
+  const [heroDescription, setHeroDescription] = useState("Не ховайся від світу. Дивись йому прямо в очі. Запишись онлайн за 1 хвилину.");
 
   const bookingRef = useFadeIn();
 
@@ -69,7 +72,7 @@ export default function Home() {
         }
       });
       
-    // Fetch settings for days off
+    // Fetch settings
     fetch("/api/admin/settings")
       .then(r => r.json())
       .then(data => {
@@ -77,6 +80,8 @@ export default function Home() {
           const disabledDays = data.days_off.split(',').map((d: string) => d.trim()).filter(Boolean);
           setDaysOff(disabledDays);
         }
+        if (data.hero_title) setHeroTitle(data.hero_title);
+        if (data.hero_description) setHeroDescription(data.hero_description);
       });
   }, []);
 
@@ -219,11 +224,9 @@ export default function Home() {
         <section className="hero">
 
           <div className="hero-eyebrow">Eleven Barbershop · Україна</div>
-          <h1>
-            Твій стиль.<br/><em>Твої правила.</em>
-          </h1>
+          <h1 dangerouslySetInnerHTML={{ __html: heroTitle }} />
           <p className="hero-description">
-            Не ховайся від світу. Дивись йому прямо в очі. Запишись онлайн за 1 хвилину.
+            {heroDescription}
           </p>
           <div className="hero-cta" style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
             <button

@@ -1,22 +1,23 @@
 "use client";
-import React, { useState } from "react";
-
-const GALLERY_ITEMS = [
-  { id: 1, type: "image", src: "/gallery/gallery_1.jpg", title: "Преміальна косметика", subtitle: "Професійний догляд для чоловіків" },
-  { id: 2, type: "image", src: "/gallery/gallery_2.jpg", title: "Чоловічі шампуні та стайлінг", subtitle: "Тільки брендові засоби" },
-  { id: 3, type: "video", src: "/gallery/gallery_video_1.mp4", title: "Атмосфера Eleven Reels", subtitle: "Дивитись відео зі звуком" },
-  { id: 4, type: "image", src: "/gallery/gallery_3.jpg", title: "Робоче місце майстра", subtitle: "Комфорт та естетика в кожній деталі" },
-  { id: 5, type: "image", src: "/gallery/gallery_4.jpg", title: "Комфорт у кріслі Eleven", subtitle: "Релакс та відпочинок у салоні" },
-  { id: 6, type: "video", src: "/gallery/gallery_video_2.mp4", title: "Майстерність у деталях", subtitle: "Дивитись процес роботи" },
-  { id: 7, type: "image", src: "/gallery/gallery_5.jpg", title: "Наш барбершоп Eleven", subtitle: "Стильний фасад та вивіска" },
-  { id: 8, type: "image", src: "/gallery/gallery_6.jpg", title: "Інтер'єр Eleven", subtitle: "Ваш чоловічий клуб" },
-];
+import React, { useState, useEffect } from "react";
 
 export function Gallery() {
   const [filter, setFilter] = useState<"all" | "image" | "video">("all");
   const [activeItem, setActiveItem] = useState<any | null>(null);
+  const [galleryItems, setGalleryItems] = useState<any[]>([]);
 
-  const filteredItems = GALLERY_ITEMS.filter(item => filter === "all" ? true : item.type === filter);
+  useEffect(() => {
+    fetch("/api/gallery")
+      .then(r => r.json())
+      .then(data => {
+        if (data.gallery) {
+          setGalleryItems(data.gallery);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  const filteredItems = galleryItems.filter(item => filter === "all" ? true : item.type === filter);
 
   return (
     <section className="light-section" style={{ padding: "80px 0", borderTop: "1px solid var(--border-dark)" }}>
@@ -47,7 +48,7 @@ export function Gallery() {
             overflowX: "auto"
           }}>
             {[
-              { id: "all", label: `✨ Усі матеріали (${GALLERY_ITEMS.length})` },
+              { id: "all", label: `✨ Усі матеріали (${galleryItems.length})` },
               { id: "image", label: "📸 Фотографії" },
               { id: "video", label: "🎬 Reels Відео" }
             ].map((tab) => {

@@ -9,11 +9,16 @@ const WEEKDAYS = ['Понеділок', 'Вівторок', 'Середа', 'Ч�
 export default function AdminPage() {
   const { data: session, status } = useSession();
   
-  const [activeTab, setActiveTab] = useState<"bookings" | "notifications" | "barbers" | "services" | "settings">("bookings");
+  const [activeTab, setActiveTab] = useState<"bookings" | "notifications" | "barbers" | "services" | "gallery" | "settings">("bookings");
   
-  const [settings, setSettings] = useState({ phone: '', email: '', address: '', time_slots: '', days_off: '', admin_notify_only_liliya: false, admin_push_filter: 'all' as string | null });
+  const [settings, setSettings] = useState({ 
+    phone: '', email: '', address: '', time_slots: '', days_off: '', 
+    admin_notify_only_liliya: false, admin_push_filter: 'all' as string | null,
+    hero_title: '', hero_description: ''
+  });
   const [barbers, setBarbers] = useState<any[]>([]);
   const [services, setServices] = useState<any[]>([]);
+  const [gallery, setGallery] = useState<any[]>([]);
   const [bookings, setBookings] = useState<any[]>([]);
   const [bookingFilter, setBookingFilter] = useState("all");
 
@@ -38,12 +43,16 @@ export default function AdminPage() {
         time_slots: data.time_slots || '',
         days_off: data.days_off || '',
         admin_notify_only_liliya: data.admin_notify_only_liliya === 'true',
-        admin_push_filter: data.admin_push_filter || 'all'
+        admin_push_filter: data.admin_push_filter || 'all',
+        hero_title: data.hero_title || '',
+        hero_description: data.hero_description || ''
       }));
       // Load barbers
       fetch("/api/admin/barbers").then(r => r.json()).then(data => setBarbers(data.barbers || []));
       // Load services
       fetch("/api/admin/services").then(r => r.json()).then(data => setServices(data.services || []));
+      // Load gallery
+      fetch("/api/gallery").then(r => r.json()).then(data => setGallery(data.gallery || []));
       // Load bookings
       fetchBookings(true);
 
@@ -144,7 +153,17 @@ export default function AdminPage() {
     await fetch("/api/admin/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(settings)
+      body: JSON.stringify({ 
+        phone: settings.phone, 
+        email: settings.email, 
+        address: settings.address,
+        time_slots: settings.time_slots,
+        days_off: settings.days_off,
+        admin_notify_only_liliya: settings.admin_notify_only_liliya,
+        admin_push_filter: settings.admin_push_filter,
+        hero_title: settings.hero_title,
+        hero_description: settings.hero_description
+      })
     });
     setSavingSettings(false);
     alert("Налаштування збережено!");
@@ -257,6 +276,21 @@ export default function AdminPage() {
             }}
           >
             💰 Прайс ({services.length})
+          </button>
+
+          <button 
+            onClick={() => setActiveTab("gallery")}
+            style={{ 
+              padding: '12px 20px', 
+              borderRadius: '8px', 
+              background: activeTab === "gallery" ? 'var(--text-primary)' : 'transparent', 
+              color: activeTab === "gallery" ? 'var(--bg-dark)' : 'var(--text-primary)',
+              border: '1px solid var(--border-dark)',
+              cursor: 'pointer',
+              fontWeight: activeTab === "gallery" ? '600' : '400'
+            }}
+          >
+            📸 Галерея ({gallery.length})
           </button>
 
           <button 
@@ -757,6 +791,84 @@ export default function AdminPage() {
           </div>
         )}
 
+        {/* ═══ TAB 4.5: GALLERY ═══ */}
+        {activeTab === "gallery" && (
+          <div>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px' }}>
+              <h2 style={{ fontSize: '24px' }}>Галерея ({gallery.length})</h2>
+              
+              <label className="btn-primary" style={{ padding: '8px 16px', fontSize: '13px', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <span>+ Додати медіа</span>
+                <input type="file" accept="image/*,video/mp4" style={{ display: 'none' }} onChange={async (e) => {
+                  if (e.target.files && e.target.files[0]) {
+                    const file = e.target.files[0];
+                    const isVideo = file.type.startsWith('video');
+                    const formData = new FormData();
+                    formData.append("file", file);
+                    try {
+                      const res = await fetch("/api/admin/upload", { method: "POST", body: formData });
+                      const data = await res.json();
+                      if (data.success) {
+                        const title = prompt("Введіть заголовок:");
+                        const subtitle = prompt("Введіть опис:");
+                        
+                        await fetch("/api/admin/gallery", {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            type: isVideo ? "video" : "image",
+                            src: data.url,
+                            title: title,
+                            subtitle: subtitle
+                          })
+                        });
+                        
+                        // Reload gallery
+                        fetch("/api/gallery").then(r => r.json()).then(gData => setGallery(gData.gallery || []));
+                      }
+                    } catch (err) {
+                      alert("Помилка при завантаженні");
+                    }
+                  }
+                }} />
+              </label>
+            </div>
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '16px' }}>
+              {gallery.map(item => (
+                <div key={item.id} style={{ position: 'relative', border: '1px solid var(--border-dark)', borderRadius: '12px', overflow: 'hidden', aspectRatio: item.type === 'video' ? '9/16' : '4/5', background: '#000' }}>
+                  {item.type === 'image' ? (
+                    <img src={item.src} alt={item.title} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  ) : (
+                    <video src={item.src} muted loop autoPlay style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  )}
+                  
+                  <div style={{ position: 'absolute', bottom: 0, left: 0, right: 0, background: 'rgba(0,0,0,0.8)', padding: '12px' }}>
+                    <div style={{ fontSize: '13px', fontWeight: 'bold' }}>{item.title || 'Без назви'}</div>
+                    <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>{item.subtitle}</div>
+                    
+                    <button 
+                      onClick={async () => {
+                        if (confirm("Видалити це медіа?")) {
+                          await fetch("/api/admin/gallery", {
+                            method: "DELETE",
+                            headers: { "Content-Type": "application/json" },
+                            body: JSON.stringify({ id: item.id })
+                          });
+                          fetch("/api/gallery").then(r => r.json()).then(gData => setGallery(gData.gallery || []));
+                        }
+                      }}
+                      style={{ marginTop: '8px', width: '100%', padding: '6px', background: 'rgba(255,0,0,0.2)', border: '1px solid rgba(255,0,0,0.5)', color: '#ff6b6b', borderRadius: '4px', cursor: 'pointer', fontSize: '11px' }}
+                    >
+                      Видалити
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* ═══ TAB 5: SETTINGS ═══ */}
         {activeTab === "settings" && (
           <div>
@@ -778,6 +890,25 @@ export default function AdminPage() {
                   value={settings.email} 
                   onChange={e => setSettings({...settings, email: e.target.value})}
                   style={{ width: '100%', padding: '16px', background: 'transparent', border: '1px solid var(--border-dark)', color: 'white', borderRadius: '8px' }}
+                />
+              </div>
+              
+              <h2 style={{ fontSize: '24px', margin: '24px 0 8px 0' }}>Головна сторінка</h2>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>Заголовок головної сторінки (можна використовувати &lt;br/&gt; і &lt;em&gt;текст&lt;/em&gt;)</label>
+                <input 
+                  type="text" 
+                  value={settings.hero_title} 
+                  onChange={e => setSettings({...settings, hero_title: e.target.value})}
+                  style={{ width: '100%', padding: '16px', background: 'transparent', border: '1px solid var(--border-dark)', color: 'white', borderRadius: '8px' }}
+                />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>Опис головної сторінки</label>
+                <textarea 
+                  value={settings.hero_description} 
+                  onChange={e => setSettings({...settings, hero_description: e.target.value})}
+                  style={{ width: '100%', padding: '16px', background: 'transparent', border: '1px solid var(--border-dark)', color: 'white', borderRadius: '8px', minHeight: '80px' }}
                 />
               </div>
               <div className="input-group">
