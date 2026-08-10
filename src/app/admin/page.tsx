@@ -457,6 +457,84 @@ export default function AdminPage() {
                 </button>
               </div>
             </div>
+
+            {/* ─── SERVER PUSH NOTIFICATIONS ─── */}
+            <h2 style={{ fontSize: '26px', marginTop: '48px', marginBottom: '16px', fontFamily: 'var(--font-serif)' }}>Системні Web Push Сповіщення</h2>
+            <p style={{ color: 'var(--text-secondary)', marginBottom: '32px', fontSize: '15px' }}>
+              Тут ви можете налаштувати, кому будуть приходити Push-сповіщення (в рядку стану на телефон/ПК) при нових записах.
+            </p>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+              
+              {/* Enable Push Button */}
+              <div style={{ padding: '20px', border: '1px solid var(--text-primary)', borderRadius: '10px', background: 'rgba(229, 193, 88, 0.05)' }}>
+                <div style={{ fontWeight: 600, marginBottom: '8px', fontSize: '16px', color: 'var(--text-primary)' }}>1. Увімкнути сповіщення на цьому пристрої</div>
+                <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '16px' }}>Надайте браузеру дозвіл надсилати вам повідомлення в рядок стану. Це потрібно зробити на кожному вашому пристрої.</div>
+                
+                <button 
+                  onClick={async () => {
+                    if (!('serviceWorker' in navigator) || !('PushManager' in window)) return alert('Ваш браузер не підтримує Push-сповіщення. Оновіть сторінку або браузер.');
+                    try {
+                      const reg = await navigator.serviceWorker.ready;
+                      let sub = await reg.pushManager.getSubscription();
+                      if (!sub) {
+                        const padding = '='.repeat((4 - 'BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc'.length % 4) % 4);
+                        const base64 = ('BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc' + padding).replace(/\-/g, '+').replace(/_/g, '/');
+                        const rawData = window.atob(base64);
+                        const outputArray = new Uint8Array(rawData.length);
+                        for (let i = 0; i < rawData.length; ++i) { outputArray[i] = rawData.charCodeAt(i); }
+                        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: outputArray });
+                      }
+                      await fetch('/api/push/subscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ subscription: sub, role: 'admin' }) });
+                      alert('Дозвіл надано! Тепер ви отримуватимете системні Push-сповіщення.');
+                    } catch(e) {
+                      alert('Помилка! Можливо, ви відмовили у дозволі. Зайдіть в налаштування сайту в браузері і дозвольте сповіщення вручну.');
+                    }
+                  }}
+                  className="btn-primary"
+                  style={{ width: '100%', padding: '12px', fontSize: '14px', background: 'transparent', border: '1px solid var(--text-primary)', color: 'var(--text-primary)' }}
+                >
+                  🔔 ДАТИ ДОЗВІЛ НА СПОВІЩЕННЯ
+                </button>
+              </div>
+
+              {/* Push Filter Settings */}
+              <div style={{ padding: '20px', border: '1px solid var(--border-dark)', borderRadius: '10px' }}>
+                <div style={{ fontWeight: 600, marginBottom: '16px', fontSize: '16px' }}>2. Для яких записів відправляти Push:</div>
+                
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                    <input 
+                      type="radio" 
+                      name="serverPushFilter" 
+                      checked={!settings.admin_notify_only_liliya} 
+                      onChange={() => setSettings({...settings, admin_notify_only_liliya: false})} 
+                    />
+                    <span>Для всіх майстрів (будь-який новий запис)</span>
+                  </label>
+
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                    <input 
+                      type="radio" 
+                      name="serverPushFilter" 
+                      checked={settings.admin_notify_only_liliya} 
+                      onChange={() => setSettings({...settings, admin_notify_only_liliya: true})} 
+                    />
+                    <span style={{ fontWeight: '600', color: '#f5c542' }}>★ Тільки за Лілю (Топ-Барбер)</span>
+                  </label>
+                </div>
+                
+                <button 
+                  onClick={saveSettings}
+                  disabled={savingSettings}
+                  className="btn-primary"
+                  style={{ marginTop: '24px', padding: '12px 24px', width: '100%', fontWeight: 600 }}
+                >
+                  {savingSettings ? "Збереження..." : "ЗБЕРЕГТИ НАЛАШТУВАННЯ PUSH"}
+                </button>
+              </div>
+            </div>
+
           </div>
         )}
 
