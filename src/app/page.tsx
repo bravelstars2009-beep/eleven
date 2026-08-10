@@ -396,7 +396,7 @@ export default function Home() {
                               </div>
                               
                               {s.description && (
-                                <div style={{ fontSize: '12px', opacity: isSelected ? 0.8 : 0.6, lineHeight: 1.4 }}>
+                                <div style={{ fontSize: '12px', color: isSelected ? 'inherit' : 'rgba(255,255,255,0.7)', lineHeight: 1.4 }}>
                                   {s.description.length > 90 ? s.description.slice(0, 90) + '...' : s.description}
                                 </div>
                               )}
