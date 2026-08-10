@@ -121,7 +121,7 @@ export default function AdminPage() {
 
   // Poll bookings every 7 seconds for live notification sound
   useEffect(() => {
-    if (status !== "authenticated" || session?.user?.email !== ADMIN_EMAIL) return;
+    if (status !== "authenticated" || !ADMIN_EMAILS.includes(session?.user?.email || '')) return;
     const interval = setInterval(() => {
       fetchBookings(false);
     }, 7000);
