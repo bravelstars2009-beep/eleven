@@ -187,6 +187,17 @@ export default function Home() {
         setMessage({ type: "error", text: data.error || "Ошибка" });
       } else {
         setMessage({ type: "success", text: "Вы успешно записаны!" });
+        
+        // Оновлюємо доступні слоти після запису
+        const duration = selectedService?.duration || 60;
+        fetch("/api/bookings?action=slots&barberId=" + selectedBarber + "&date=" + selectedDate + "&duration=" + duration)
+          .then(res => res.json())
+          .then(data => {
+            if (data.availableSlots) {
+              setAvailableSlots(data.availableSlots);
+            }
+          });
+          
         setSelectedSlot("");
         fetchUserBookings();
       }
@@ -208,6 +219,16 @@ export default function Home() {
       if (res.ok) {
         fetchUserBookings();
         setMessage({ type: "success", text: "Запис скасовано." });
+        
+        // Оновлюємо доступні слоти, якщо користувач зараз дивиться на якийсь день
+        if (selectedBarber && selectedDate) {
+          const duration = selectedService?.duration || 60;
+          fetch("/api/bookings?action=slots&barberId=" + selectedBarber + "&date=" + selectedDate + "&duration=" + duration)
+            .then(r => r.json())
+            .then(data => {
+              if (data.availableSlots) setAvailableSlots(data.availableSlots);
+            });
+        }
       }
     } catch(e) {}
     setCancelId(null);
