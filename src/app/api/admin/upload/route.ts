@@ -2,12 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth/next";
 import sharp from "sharp";
 
-const ADMIN_EMAIL = "vp4886408@gmail.com";
+const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
 
 export async function POST(req: NextRequest) {
   try {
     const session = await getServerSession();
-    if (!session || session.user?.email !== ADMIN_EMAIL) {
+    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

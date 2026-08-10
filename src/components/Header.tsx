@@ -120,7 +120,7 @@ export function Header() {
         ) : (
           <button onClick={() => signIn("google")} className="nav-link" style={{ background: 'none', border: 'none', cursor: 'pointer', fontFamily: 'inherit' }}>Увійти</button>
         )}
-        {session && session.user?.email === "vp4886408@gmail.com" && (
+        {session && ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"].includes(session.user?.email || '') && (
           <Link href="/admin" className="nav-link" style={{ color: '#E5C158' }}>Адмін</Link>
         )}
       </nav>

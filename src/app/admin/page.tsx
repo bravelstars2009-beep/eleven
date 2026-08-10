@@ -3,7 +3,7 @@ import { useSession } from "next-auth/react";
 import { useEffect, useState, useRef } from "react";
 import { redirect } from "next/navigation";
 
-const ADMIN_EMAIL = "vp4886408@gmail.com";
+const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
 const WEEKDAYS = ['Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота', 'Неділя'];
 
 export default function AdminPage() {
@@ -27,9 +27,9 @@ export default function AdminPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") redirect("/");
-    if (status === "authenticated" && session?.user?.email !== ADMIN_EMAIL) redirect("/");
+    if (status === "authenticated" && !ADMIN_EMAILS.includes(session?.user?.email || '')) redirect("/");
     
-    if (status === "authenticated" && session?.user?.email === ADMIN_EMAIL) {
+    if (status === "authenticated" && ADMIN_EMAILS.includes(session?.user?.email || '')) {
       // Load settings
       fetch("/api/admin/settings").then(r => r.json()).then(data => setSettings({
         phone: data.phone || '', 
@@ -604,7 +604,14 @@ export default function AdminPage() {
                   <div style={{ display: 'flex', gap: '10px' }}>
                     <div style={{ flex: 1 }}>
                       <label style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Тривалість (хвилин)</label>
-                      <input type="number" placeholder="60" value={s.duration || 60} onChange={e => { const ns = [...services]; ns[index].duration = parseInt(e.target.value, 10) || 60; setServices(ns); }} style={{ width: '100%', padding: '8px', background: 'transparent', border: '1px solid var(--border-dark)', color: 'white', borderRadius: '4px' }} />
+                      <select value={s.duration || 60} onChange={e => { const ns = [...services]; ns[index].duration = parseInt(e.target.value, 10) || 60; setServices(ns); }} style={{ width: '100%', padding: '8px', background: 'var(--bg-dark)', border: '1px solid var(--border-dark)', color: 'white', borderRadius: '4px' }}>
+                        <option value={30}>30 хвилин</option>
+                        <option value={60}>60 хвилин</option>
+                        <option value={90}>90 хвилин</option>
+                        <option value={120}>120 хвилин</option>
+                        <option value={150}>150 хвилин</option>
+                        <option value={180}>180 хвилин</option>
+                      </select>
                     </div>
                     <div style={{ flex: 1 }}>
                       <label style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Категорія</label>
