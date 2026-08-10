@@ -122,6 +122,23 @@ html.theme-warm .logo {
   text-shadow: 0 2px 20px rgba(248, 227, 182, 0.15);
 }
 
+html.theme-warm .light-section label,
+html.theme-warm .light-section .input-label,
+html.theme-warm .light-section p,
+html.theme-warm .bookings-sidebar h3,
+html.theme-warm .booking-item-date,
+html.theme-warm .barber-name,
+html.theme-warm .service-name,
+html.theme-warm .service-price {
+  color: var(--text-primary) !important;
+}
+
+html.theme-warm .booking-item-barber,
+html.theme-warm .barber-role,
+html.theme-warm .service-desc {
+  color: var(--text-secondary) !important;
+}
+
 html.theme-warm em {
   color: #E5C158 !important;
 }
