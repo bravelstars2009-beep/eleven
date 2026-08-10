@@ -31,21 +31,26 @@ export default async function TeamPage() {
       <section className="light-section">
         <div className="container">
           <div className="grid-3">
-            {barbers.map((b) => (
-              <div key={b.id} className="barber-card">
-                <div className="barber-image-wrapper">
-                  {b.image_base64 ? (
-                    <img src={b.image_base64} className="barber-image" alt={b.name} />
-                  ) : (
-                    <div className="barber-image" style={{ background: '#ddd', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <span style={{ fontSize: '30px', color: '#888' }}>?</span>
-                    </div>
-                  )}
+            {barbers.map((b) => {
+              const isLilya = b.name.toLowerCase().includes('ліл') || b.name.toLowerCase().includes('лил') || b.title.toLowerCase().includes('топ');
+              return (
+                <div key={b.id} className="barber-card">
+                  <div className="barber-image-wrapper">
+                    {b.image_base64 ? (
+                      <img src={b.image_base64} className="barber-image" alt={b.name} />
+                    ) : (
+                      <div className="barber-image" style={{ background: '#ddd', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span style={{ fontSize: '30px', color: '#888' }}>?</span>
+                      </div>
+                    )}
+                  </div>
+                  <div className="barber-name" style={isLilya ? { color: '#E5C158', fontWeight: 600 } : {}}>
+                    {isLilya ? '★ ' : ''}{b.name}
+                  </div>
+                  <div className="barber-role">{b.title}</div>
                 </div>
-                <div className="barber-name">{b.name}</div>
-                <div className="barber-role">{b.title}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       </section>

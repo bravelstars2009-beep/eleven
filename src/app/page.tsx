@@ -337,37 +337,43 @@ export default function Home() {
                   <div className="input-group">
                     <label className="input-label">Майстер</label>
                     <div className="date-picker-scroll">
-                      {barbers.map(b => (
-                        <div
-                          key={b.id}
-                          onClick={() => { setSelectedBarber(b.id); setSelectedDate(""); setSelectedSlot(""); setAvailableSlots([]); }}
-                          style={{
-                            flex: '0 0 auto',
-                            minWidth: '110px',
-                            padding: '12px 10px',
-                            textAlign: 'center',
-                            border: '1px solid',
-                            borderColor: selectedBarber === b.id ? 'var(--text-primary)' : 'var(--border-light)',
-                            background: selectedBarber === b.id ? 'var(--text-primary)' : 'rgba(255,255,255,0.03)',
-                            color: selectedBarber === b.id ? 'var(--bg-dark)' : 'var(--text-primary)',
-                            borderRadius: '12px',
-                            cursor: 'pointer',
-                            fontWeight: selectedBarber === b.id ? '600' : '400',
-                            transition: 'all 0.3s ease',
-                            fontSize: '14px',
-                            display: 'flex',
-                            flexDirection: 'column',
-                            alignItems: 'center',
-                            gap: '8px'
-                          }}
-                        >
-                          {b.image_base64 && <img src={b.image_base64} alt={b.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover' }} />}
-                          <div>
-                            <div style={{ fontWeight: 500 }}>{b.name}</div>
-                            <div style={{ fontSize: '10px', color: selectedBarber === b.id ? 'inherit' : 'var(--text-secondary)', marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{b.title}</div>
+                      {barbers.map(b => {
+                        const isLilya = b.name.toLowerCase().includes('ліл') || b.name.toLowerCase().includes('лил') || b.title.toLowerCase().includes('топ');
+                        return (
+                          <div
+                            key={b.id}
+                            onClick={() => { setSelectedBarber(b.id); setSelectedDate(""); setSelectedSlot(""); setAvailableSlots([]); }}
+                            style={{
+                              flex: '0 0 auto',
+                              minWidth: '110px',
+                              padding: '12px 10px',
+                              textAlign: 'center',
+                              border: '1px solid',
+                              borderColor: selectedBarber === b.id ? 'var(--text-primary)' : (isLilya ? '#E5C158' : 'var(--border-light)'),
+                              background: selectedBarber === b.id ? 'var(--text-primary)' : 'rgba(255,255,255,0.03)',
+                              color: selectedBarber === b.id ? 'var(--bg-dark)' : 'var(--text-primary)',
+                              borderRadius: '12px',
+                              cursor: 'pointer',
+                              fontWeight: selectedBarber === b.id ? '600' : '400',
+                              transition: 'all 0.3s ease',
+                              fontSize: '14px',
+                              display: 'flex',
+                              flexDirection: 'column',
+                              alignItems: 'center',
+                              gap: '8px',
+                              boxShadow: isLilya && selectedBarber !== b.id ? '0 0 10px rgba(229, 193, 88, 0.1)' : 'none'
+                            }}
+                          >
+                            {b.image_base64 && <img src={b.image_base64} alt={b.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: isLilya && selectedBarber !== b.id ? '2px solid #E5C158' : 'none' }} />}
+                            <div>
+                              <div style={{ fontWeight: 500, color: isLilya && selectedBarber !== b.id ? '#E5C158' : 'inherit' }}>
+                                {isLilya ? '★ ' : ''}{b.name}
+                              </div>
+                              <div style={{ fontSize: '10px', color: selectedBarber === b.id ? 'inherit' : (isLilya ? '#d4b353' : 'var(--text-secondary)'), marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{b.title}</div>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
 

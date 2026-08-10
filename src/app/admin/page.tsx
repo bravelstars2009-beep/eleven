@@ -189,8 +189,9 @@ export default function AdminPage() {
         const ticketId = String(b.id);
         const customerName = String(b.customername || b.customerName || '').toLowerCase();
         const phone = String(b.customerphone || '').toLowerCase();
+        const email = String(b.customeremail || b.customerEmail || '').toLowerCase();
         
-        return ticketId.includes(query) || customerName.includes(query) || phone.includes(query);
+        return ticketId.includes(query) || customerName.includes(query) || phone.includes(query) || email.includes(query);
       });
 
   return (
@@ -482,27 +483,22 @@ export default function AdminPage() {
                     <span>Всі майстри (будь-який новий запис)</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-                    <input 
-                      type="radio" 
-                      name="notifyFilter" 
-                      checked={notifyFilter === "lilya"} 
-                      onChange={() => handleNotifyFilterChange("lilya")} 
-                    />
-                    <span style={{ fontWeight: '600', color: '#f5c542' }}>★ Тільки за Лілю (Топ-Барбер)</span>
-                  </label>
-
-                  {barbers.map(b => (
-                    <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-                      <input 
-                        type="radio" 
-                        name="notifyFilter" 
-                        checked={notifyFilter === b.id} 
-                        onChange={() => handleNotifyFilterChange(b.id)} 
-                      />
-                      <span>Тільки майстер: {b.name} ({b.title})</span>
-                    </label>
-                  ))}
+                  {barbers.map(b => {
+                    const isLilya = b.name.toLowerCase().includes('ліл') || b.name.toLowerCase().includes('лил') || b.title.toLowerCase().includes('топ');
+                    return (
+                      <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                        <input 
+                          type="radio" 
+                          name="notifyFilter" 
+                          checked={notifyFilter === String(b.id)} 
+                          onChange={() => handleNotifyFilterChange(String(b.id))} 
+                        />
+                        <span style={isLilya ? { fontWeight: '600', color: '#f5c542' } : {}}>
+                          {isLilya ? '★ ' : ''}Тільки майстер: {b.name} ({b.title})
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -577,27 +573,22 @@ export default function AdminPage() {
                     <span>Для всіх майстрів (будь-який новий запис)</span>
                   </label>
 
-                  <label style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-                    <input 
-                      type="radio" 
-                      name="serverPushFilter" 
-                      checked={settings.admin_push_filter === 'lilya'} 
-                      onChange={() => setSettings({...settings, admin_push_filter: 'lilya'})} 
-                    />
-                    <span style={{ fontWeight: '600', color: '#f5c542' }}>★ Тільки за Лілю (Топ-Барбер)</span>
-                  </label>
-                  
-                  {barbers.map(b => (
-                    <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
-                      <input 
-                        type="radio" 
-                        name="serverPushFilter" 
-                        checked={settings.admin_push_filter === b.id.toString()} 
-                        onChange={() => setSettings({...settings, admin_push_filter: b.id.toString()})} 
-                      />
-                      <span>Тільки майстер: {b.name} ({b.title})</span>
-                    </label>
-                  ))}
+                  {barbers.map(b => {
+                    const isLilya = b.name.toLowerCase().includes('ліл') || b.name.toLowerCase().includes('лил') || b.title.toLowerCase().includes('топ');
+                    return (
+                      <label key={b.id} style={{ display: 'flex', alignItems: 'center', gap: '10px', cursor: 'pointer' }}>
+                        <input 
+                          type="radio" 
+                          name="serverPushFilter" 
+                          checked={settings.admin_push_filter === String(b.id)} 
+                          onChange={() => setSettings({...settings, admin_push_filter: String(b.id)})} 
+                        />
+                        <span style={isLilya ? { fontWeight: '600', color: '#f5c542' } : {}}>
+                          {isLilya ? '★ ' : ''}Тільки майстер: {b.name} ({b.title})
+                        </span>
+                      </label>
+                    );
+                  })}
                 </div>
                 
                 <button 
