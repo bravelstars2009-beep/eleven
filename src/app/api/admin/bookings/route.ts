@@ -12,8 +12,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
-    // Очищаємо всі записи, дата яких вже минула (вчора і раніше)
-    await pool.query(`DELETE FROM bookings WHERE date < CURRENT_DATE`);
+    // Очищаємо всі записи, дата яких вже минула (мінімум 1 день прострочки)
+    await pool.query(`DELETE FROM bookings WHERE date < to_char(CURRENT_TIMESTAMP - INTERVAL '1 day', 'YYYY-MM-DD')`);
 
     const { searchParams } = new URL(req.url);
     const barberId = searchParams.get('barberId');

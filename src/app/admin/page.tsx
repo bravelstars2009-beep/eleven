@@ -327,7 +327,7 @@ export default function AdminPage() {
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', flexWrap: 'wrap', gap: '16px' }}>
               <h2 style={{ fontSize: '24px' }}>Список онлайн-записів</h2>
               
-              <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+              <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <input 
                   type="text"
                   placeholder="Пошук (Талон, Ім'я, Телефон)..."
@@ -339,34 +339,37 @@ export default function AdminPage() {
                     background: 'var(--bg-dark)', 
                     color: 'white',
                     border: '1px solid var(--border-dark)',
-                    width: '240px'
+                    minWidth: '200px',
+                    flex: '1 1 auto'
                   }}
                 />
-                <span style={{ fontSize: '13px', color: 'var(--text-secondary)', marginLeft: '8px' }}>Фільтр за майстром:</span>
-                <select 
-                  value={bookingFilter}
-                  onChange={e => setBookingFilter(e.target.value)}
-                  style={{ 
-                    padding: '8px 12px', 
-                    borderRadius: '6px', 
-                    background: 'var(--bg-dark)', 
-                    color: 'white',
-                    border: '1px solid var(--border-dark)'
-                  }}
-                >
-                  <option value="all">Усі майстри</option>
-                  <option value="lilya">Тільки Ліля (Топ-Барбер)</option>
-                  {barbers.map(b => (
-                    <option key={b.id} value={b.id}>{b.name} ({b.title})</option>
-                  ))}
-                </select>
-                <button 
-                  onClick={() => fetchBookings(false)} 
-                  className="btn-outline" 
-                  style={{ padding: '8px 16px', fontSize: '12px' }}
-                >
-                  🔄 Оновити
-                </button>
+                <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Фільтр за майстром:</span>
+                  <select 
+                    value={bookingFilter}
+                    onChange={e => setBookingFilter(e.target.value)}
+                    style={{ 
+                      padding: '8px 12px', 
+                      borderRadius: '6px', 
+                      background: 'var(--bg-dark)', 
+                      color: 'white',
+                      border: '1px solid var(--border-dark)'
+                    }}
+                  >
+                    <option value="all">Усі майстри</option>
+                    <option value="lilya">Тільки Ліля (Топ-Барбер)</option>
+                    {barbers.map(b => (
+                      <option key={b.id} value={b.id}>{b.name} ({b.title})</option>
+                    ))}
+                  </select>
+                  <button 
+                    onClick={() => fetchBookings(false)} 
+                    className="btn-outline" 
+                    style={{ padding: '8px 16px', fontSize: '12px', whiteSpace: 'nowrap' }}
+                  >
+                    🔄 Оновити
+                  </button>
+                </div>
               </div>
             </div>
 
