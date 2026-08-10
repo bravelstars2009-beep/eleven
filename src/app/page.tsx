@@ -374,31 +374,35 @@ export default function Home() {
                                 cursor: 'pointer',
                                 transition: 'all 0.2s',
                                 display: 'flex',
-                                justifyContent: 'space-between',
-                                alignItems: 'center',
-                                gap: '12px'
+                                flexDirection: 'column',
+                                gap: '10px'
                               }}
                             >
-                              <div style={{ flex: 1 }}>
-                                <div style={{ fontWeight: isSelected ? 600 : 500, fontSize: '14px', lineHeight: 1.3 }}>{s.name}</div>
-                                {s.description && (
-                                  <div style={{ fontSize: '11px', opacity: isSelected ? 0.8 : 0.5, marginTop: '4px', lineHeight: 1.4 }}>
-                                    {s.description.length > 70 ? s.description.slice(0, 70) + '...' : s.description}
-                                  </div>
-                                )}
-                              </div>
-                              <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                                <div style={{ fontWeight: 700, fontSize: '14px' }}>{s.price}</div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
+                                <div style={{ fontWeight: isSelected ? 700 : 500, fontSize: '15px', lineHeight: 1.3, wordBreak: 'break-word' }}>
+                                  {s.name}
+                                </div>
                                 <div style={{ 
                                   fontSize: '11px', 
                                   background: isSelected ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)', 
-                                  padding: '2px 8px', 
+                                  padding: '4px 8px', 
                                   borderRadius: '6px',
-                                  marginTop: '6px',
-                                  display: 'inline-block'
+                                  whiteSpace: 'nowrap',
+                                  flexShrink: 0,
+                                  fontWeight: 600
                                 }}>
                                   ⏱ {s.duration || 60} хв
                                 </div>
+                              </div>
+                              
+                              {s.description && (
+                                <div style={{ fontSize: '12px', opacity: isSelected ? 0.8 : 0.6, lineHeight: 1.4 }}>
+                                  {s.description.length > 90 ? s.description.slice(0, 90) + '...' : s.description}
+                                </div>
+                              )}
+                              
+                              <div style={{ fontWeight: 600, fontSize: '14px', color: isSelected ? 'inherit' : '#E5C158', marginTop: '2px' }}>
+                                {s.price}
                               </div>
                             </div>
                           );
