@@ -21,6 +21,7 @@ export default function AdminPage() {
   const [gallery, setGallery] = useState<any[]>([]);
   const [bookings, setBookings] = useState<any[]>([]);
   const [bookingFilter, setBookingFilter] = useState("all");
+  const [searchQuery, setSearchQuery] = useState("");
 
   // Notifications & Sound
   const [notifyEnabled, setNotifyEnabled] = useState(true);
@@ -171,7 +172,7 @@ export default function AdminPage() {
 
   if (status === "loading") return <div style={{ paddingTop: '160px', textAlign: 'center' }}>Завантаження...</div>;
 
-  const filteredBookings = bookingFilter === "all" 
+  const filteredByBarber = bookingFilter === "all" 
     ? bookings 
     : bookings.filter(b => {
         const bId = String(b.barberid || b.barberId);
@@ -179,6 +180,17 @@ export default function AdminPage() {
           return barbers.find(x => String(x.id) === bId)?.name?.toLowerCase().includes('ліл') || bId.toLowerCase().includes('lilya');
         }
         return bId === bookingFilter;
+      });
+
+  const filteredBookings = !searchQuery.trim() 
+    ? filteredByBarber
+    : filteredByBarber.filter(b => {
+        const query = searchQuery.toLowerCase().trim();
+        const ticketId = String(b.id);
+        const customerName = String(b.customername || b.customerName || '').toLowerCase();
+        const phone = String(b.customerphone || '').toLowerCase();
+        
+        return ticketId.includes(query) || customerName.includes(query) || phone.includes(query);
       });
 
   return (
@@ -316,7 +328,21 @@ export default function AdminPage() {
               <h2 style={{ fontSize: '24px' }}>Список онлайн-записів</h2>
               
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                <span style={{ fontSize: '13px', color: 'var(--text-secondary)' }}>Фільтр за майстром:</span>
+                <input 
+                  type="text"
+                  placeholder="Пошук (Талон, Ім'я, Телефон)..."
+                  value={searchQuery}
+                  onChange={e => setSearchQuery(e.target.value)}
+                  style={{ 
+                    padding: '8px 12px', 
+                    borderRadius: '6px', 
+                    background: 'var(--bg-dark)', 
+                    color: 'white',
+                    border: '1px solid var(--border-dark)',
+                    width: '240px'
+                  }}
+                />
+                <span style={{ fontSize: '13px', color: 'var(--text-secondary)', marginLeft: '8px' }}>Фільтр за майстром:</span>
                 <select 
                   value={bookingFilter}
                   onChange={e => setBookingFilter(e.target.value)}
