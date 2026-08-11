@@ -130,8 +130,8 @@ export async function POST(request: Request) {
 
     const activeBookingsRes = await db.query(`SELECT count(*) as count FROM bookings WHERE customerEmail = $1 AND status = 'active' AND date >= $2`, [customerEmail, format(today, 'yyyy-MM-dd')]);
     
-    if (parseInt(activeBookingsRes.rows[0].count, 10) >= 2) {
-      return NextResponse.json({ error: 'У вас уже есть 2 активные записи. Сначала отмените одну из них.' }, { status: 403 });
+    if (parseInt(activeBookingsRes.rows[0].count, 10) >= 1) {
+      return NextResponse.json({ error: 'У вас уже є 1 активний запис. Спочатку скасуйте його, щоб створити новий.' }, { status: 403 });
     }
 
     // Перевірка на перетин у часі для конкретного майстра (з урахуванням тривалості)
