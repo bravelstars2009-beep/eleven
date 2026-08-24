@@ -67,10 +67,10 @@ export async function GET(request: Request) {
     if (customSlots.length > 0) {
       allSlots = customSlots;
     } else {
-      // Генеруємо слоти кожні 30 хвилин від 10:00 до 19:30
+      // Генеруємо слоти кожні 30 хвилин від 10:00 до 23:00
       let startHour = 10;
-      let endHour = 20;
-      for (let m = startHour * 60; m <= (endHour * 60) - 30; m += 30) {
+      let endHour = 23;
+      for (let m = startHour * 60; m <= (endHour * 60) + 30; m += 30) {
         allSlots.push(minsToTime(m));
       }
     }

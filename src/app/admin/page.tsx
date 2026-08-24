@@ -690,7 +690,7 @@ export default function AdminPage() {
                       })()}
                         {(() => {
                           const allPossibleSlots = [];
-                          for (let h = 10; h <= 19; h++) {
+                          for (let h = 10; h <= 23; h++) {
                             allPossibleSlots.push(`${h}:00`);
                             allPossibleSlots.push(`${h}:30`);
                           }
