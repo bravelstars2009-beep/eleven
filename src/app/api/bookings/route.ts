@@ -16,12 +16,27 @@ export async function GET(request: Request) {
 
     if (!barberId || !date) return NextResponse.json({ error: 'Missing params' }, { status: 400 });
 
-    let startHour = 10;
-    let endHour = 20;
-
+    let customSlots: string[] = [];
     try {
-      const settingsRes = await db.query(`SELECT value FROM site_settings WHERE key = 'time_slots'`);
-      // Якщо налаштовані кастомні години, можемо взяти мінімальну і максимальну
+      // First get barber-specific time_slots
+      let barberRes = null;
+      try {
+        barberRes = await db.query(`SELECT time_slots FROM barbers WHERE id = $1`, [barberId]);
+      } catch (err) {
+        // time_slots column might not exist yet
+      }
+      
+      let slotsStr = barberRes?.rows[0]?.time_slots;
+      
+      if (!slotsStr) {
+        // Fallback to global settings
+        const settingsRes = await db.query(`SELECT value FROM site_settings WHERE key = 'time_slots'`);
+        slotsStr = settingsRes.rows[0]?.value;
+      }
+      
+      if (slotsStr) {
+        customSlots = slotsStr.split(',').map((s: string) => s.trim()).filter(Boolean);
+      }
     } catch (err) {}
 
     // Отримуємо всі активні записи для цього майстра на цю дату
@@ -48,21 +63,25 @@ export async function GET(request: Request) {
       return { start, end: start + dur };
     });
 
-    // Генеруємо слоти кожні 30 хвилин від 10:00 до 19:30
-    const allSlots: string[] = [];
-    for (let m = startHour * 60; m <= (endHour * 60) - 30; m += 30) {
-      allSlots.push(minsToTime(m));
+    let allSlots: string[] = [];
+    if (customSlots.length > 0) {
+      allSlots = customSlots;
+    } else {
+      // Генеруємо слоти кожні 30 хвилин від 10:00 до 19:30
+      let startHour = 10;
+      let endHour = 20;
+      for (let m = startHour * 60; m <= (endHour * 60) - 30; m += 30) {
+        allSlots.push(minsToTime(m));
+      }
     }
 
     const availableSlots = allSlots.map(slot => {
       const slotStart = timeToMins(slot);
       const slotEnd = slotStart + reqDuration;
 
-      // Якщо закінчується пізніше кінця робочого дня
-      if (slotEnd > endHour * 60) {
-        return { time: slot, available: false };
-      }
-
+      // Якщо закінчується пізніше кінця робочого дня (лише якщо генерували автоматично або якщо є обмеження)
+      // Але для кастомних слотів просто перевіримо перетин з іншими бронюваннями
+      
       // Перевіряємо перетин з кожним зайнятим інтервалом
       // Перетин є, якщо slotStart < b.end && slotEnd > b.start
       const hasOverlap = bookedIntervals.some(b => {

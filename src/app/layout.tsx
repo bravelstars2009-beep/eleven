@@ -4,6 +4,16 @@ import "./globals.css";
 export const metadata: Metadata = {
   title: "Eleven Barbershop",
   description: "Преміальний барбершоп в Україні. Зручний онлайн-запис до професійних майстрів.",
+  manifest: "/manifest.json",
+  icons: {
+    icon: "/icons/icon-192.png",
+    apple: "/icons/icon-192.png",
+  },
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Eleven",
+  },
 };
 
 import { Providers } from "@/components/Providers";

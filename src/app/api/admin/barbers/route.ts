@@ -7,6 +7,11 @@ export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
+    try {
+      await pool.query(`ALTER TABLE barbers ADD COLUMN IF NOT EXISTS time_slots TEXT`);
+    } catch (e) {
+      console.log('Column time_slots might already exist or error adding it', e);
+    }
     const result = await pool.query(`SELECT * FROM barbers ORDER BY id ASC`);
     return NextResponse.json({ barbers: result.rows });
   } catch (error) {
@@ -22,26 +27,26 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json();
-    const { id, name, title, image_base64, days_off } = body;
+    const { id, name, title, image_base64, days_off, time_slots } = body;
 
     if (id) {
       // Update existing
       if (image_base64) {
         await pool.query(
-          `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4 WHERE id = $5`,
-          [name, title, image_base64, days_off || '', id]
+          `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4, time_slots = $5 WHERE id = $6`,
+          [name, title, image_base64, days_off || '', time_slots || '', id]
         );
       } else {
         await pool.query(
-          `UPDATE barbers SET name = $1, title = $2, days_off = $3 WHERE id = $4`,
-          [name, title, days_off || '', id]
+          `UPDATE barbers SET name = $1, title = $2, days_off = $3, time_slots = $4 WHERE id = $5`,
+          [name, title, days_off || '', time_slots || '', id]
         );
       }
     } else {
       // Insert new
       await pool.query(
-        `INSERT INTO barbers (name, title, image_base64, days_off) VALUES ($1, $2, $3, $4)`,
-        [name, title, image_base64 || null, days_off || '']
+        `INSERT INTO barbers (name, title, image_base64, days_off, time_slots) VALUES ($1, $2, $3, $4, $5)`,
+        [name, title, image_base64 || null, days_off || '', time_slots || '']
       );
     }
     

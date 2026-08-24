@@ -688,6 +688,63 @@ export default function AdminPage() {
                           </div>
                         );
                       })()}
+                        {(() => {
+                          const allPossibleSlots = [];
+                          for (let h = 10; h <= 19; h++) {
+                            allPossibleSlots.push(`${h}:00`);
+                            allPossibleSlots.push(`${h}:30`);
+                          }
+                          
+                          const barberSlotsStr = b.time_slots || "";
+                          const currentSlots = barberSlotsStr 
+                            ? barberSlotsStr.split(',').map((s: string) => s.trim()).filter(Boolean) 
+                            : allPossibleSlots;
+                          
+                          const toggleSlot = (slot: string) => {
+                             let newSlots = [...currentSlots];
+                             if (newSlots.includes(slot)) {
+                               newSlots = newSlots.filter(s => s !== slot);
+                             } else {
+                               newSlots.push(slot);
+                               newSlots.sort();
+                             }
+                             const nb = [...barbers]; 
+                             nb[index].time_slots = newSlots.join(', '); 
+                             setBarbers(nb);
+                          };
+                          
+                          return (
+                            <div style={{ marginTop: '16px', background: 'rgba(255,255,255,0.03)', padding: '12px', borderRadius: '8px', border: '1px solid var(--border-dark)' }}>
+                              <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '8px' }}>Робочий час (зелені - відкрито, закреслені - закрито):</div>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+                                {allPossibleSlots.map(slot => {
+                                  const isActive = currentSlots.includes(slot);
+                                  return (
+                                    <div 
+                                      key={slot}
+                                      onClick={() => toggleSlot(slot)}
+                                      style={{ 
+                                        padding: '6px 10px', 
+                                        fontSize: '11px', 
+                                        borderRadius: '4px', 
+                                        cursor: 'pointer',
+                                        border: '1px solid',
+                                        borderColor: isActive ? '#2e7d32' : 'var(--border-dark)',
+                                        background: isActive ? 'rgba(46, 125, 50, 0.2)' : 'transparent',
+                                        color: isActive ? '#4caf50' : 'var(--text-secondary)',
+                                        transition: '0.2s',
+                                        textDecoration: isActive ? 'none' : 'line-through',
+                                        opacity: isActive ? 1 : 0.4
+                                      }}
+                                    >
+                                      {slot}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        })()}
                     </div>
                   </div>
                   
