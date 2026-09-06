@@ -371,6 +371,12 @@ const DDL = `
     active BOOLEAN DEFAULT true
   );
 
+  /* Звідки прийшов запис: сайт, віджет на чужому сайті чи адміністратор.
+     Телефон зберігаємо прямо в записі — у віджеті Google-акаунта немає. */
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS source TEXT DEFAULT 'site';
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS guest_phone TEXT;
+  CREATE INDEX IF NOT EXISTS idx_bookings_source ON bookings (source);
+
   /* Чим оплачено візит — щоб звіт бачив різницю між готівкою і абонементом */
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT;
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_ref INTEGER;

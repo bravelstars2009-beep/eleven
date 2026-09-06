@@ -232,6 +232,26 @@ export function AnalyticsTab() {
             </div>
           </div>
 
+          {data.sources?.length > 1 && (
+            <div className="card" style={{ marginBottom: 20 }}>
+              <div className="card-title">Звідки приходять записи</div>
+              {data.sources.map((s: any) => {
+                const max = Math.max(1, ...data.sources.map((x: any) => x.count));
+                return (
+                  <div key={s.name} className="meter-row">
+                    <span className="meter-label wide">{s.name}</span>
+                    <div className="meter">
+                      <span style={{ width: `${(s.count / max) * 100}%` }} />
+                    </div>
+                    <span className="meter-value">
+                      {s.count} · {money(s.revenue)}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
           <div className="card" style={{ marginBottom: 20 }}>
             <div className="card-title">Послуги: ABC-аналіз</div>
             <p className="card-hint" style={{ marginBottom: 14 }}>

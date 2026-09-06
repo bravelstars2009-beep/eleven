@@ -44,7 +44,7 @@ export async function GET(req: NextRequest) {
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
 
     const { rows } = await pool.query(
-      `SELECT b.*, t.phone AS customerPhone,
+      `SELECT b.*, COALESCE(t.phone, b.guest_phone) AS customerPhone,
               ${REVENUE_SQL} AS revenue,
               br.name AS barber_name, br.commission_rate, br.deduct_materials, br.grade,
               c.tags AS client_tags, c.blacklisted,

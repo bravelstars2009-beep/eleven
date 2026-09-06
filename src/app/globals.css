@@ -2649,3 +2649,246 @@ table.data td.num {
   color: var(--ink);
   flex-shrink: 0;
 }
+
+/* ─────────── Віджет онлайн-запису (iframe на чужому сайті) ───────────
+   Власні змінні, не залежні від теми сайту: віджет має виглядати однаково
+   всюди, куди його вставлять, і не ламатися від чужого CSS. */
+
+.wg {
+  --wg-accent: #C9A227;
+  font-family: var(--font-sans, system-ui, sans-serif);
+  padding: 18px;
+  max-width: 560px;
+  margin: 0 auto;
+  min-height: 100vh;
+  box-sizing: border-box;
+}
+
+.wg-dark {
+  --wg-bg: #0E0E10;
+  --wg-surface: #17171B;
+  --wg-surface-2: #1F1F25;
+  --wg-line: #2B2B33;
+  --wg-ink: #F2F2F4;
+  --wg-ink-soft: #A8A8B3;
+  --wg-ink-faint: #6E6E7A;
+  background: var(--wg-bg);
+  color: var(--wg-ink);
+}
+
+.wg-light {
+  --wg-bg: #FFFFFF;
+  --wg-surface: #F7F7F8;
+  --wg-surface-2: #EFEFF1;
+  --wg-line: #E0E0E4;
+  --wg-ink: #17171B;
+  --wg-ink-soft: #55555F;
+  --wg-ink-faint: #8A8A94;
+  background: var(--wg-bg);
+  color: var(--wg-ink);
+}
+
+.wg-step {
+  margin-bottom: 20px;
+}
+
+.wg-label {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 1.6px;
+  color: var(--wg-ink-faint);
+  font-weight: 600;
+  margin-bottom: 9px;
+}
+
+.wg-chips,
+.wg-slots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.wg-days {
+  display: flex;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 5px;
+}
+
+.wg-chip,
+.wg-slot,
+.wg-day {
+  background: var(--wg-surface);
+  border: 1px solid var(--wg-line);
+  color: var(--wg-ink);
+  border-radius: 9px;
+  padding: 9px 13px;
+  font-size: 13.5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+}
+
+.wg-chip:hover:not(:disabled),
+.wg-slot:hover:not(:disabled),
+.wg-day:hover {
+  border-color: var(--wg-accent);
+}
+
+.wg-chip.on,
+.wg-slot.on,
+.wg-day.on {
+  background: var(--wg-accent);
+  border-color: var(--wg-accent);
+  color: #14140F;
+  font-weight: 600;
+}
+
+.wg-slot:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+  text-decoration: line-through;
+}
+
+.wg-services {
+  display: grid;
+  gap: 7px;
+}
+
+.wg-service {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  background: var(--wg-surface);
+  border: 1px solid var(--wg-line);
+  color: var(--wg-ink);
+  border-radius: 10px;
+  padding: 12px 14px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.wg-service:hover {
+  border-color: var(--wg-accent);
+}
+
+.wg-service.on {
+  border-color: var(--wg-accent);
+  background: var(--wg-surface-2);
+}
+
+.wg-service-name {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.wg-service-meta {
+  font-size: 12px;
+  color: var(--wg-ink-faint);
+  white-space: nowrap;
+}
+
+.wg-input {
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--wg-surface);
+  border: 1px solid var(--wg-line);
+  color: var(--wg-ink);
+  border-radius: 10px;
+  padding: 12px 14px;
+  font-size: 14.5px;
+  margin-bottom: 8px;
+}
+
+.wg-input:focus {
+  outline: none;
+  border-color: var(--wg-accent);
+}
+
+.wg-input::placeholder {
+  color: var(--wg-ink-faint);
+}
+
+.wg-btn {
+  width: 100%;
+  background: var(--wg-accent);
+  border: 1px solid var(--wg-accent);
+  color: #14140F;
+  border-radius: 10px;
+  padding: 15px;
+  font-size: 15px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.wg-btn:hover:not(:disabled) {
+  opacity: 0.88;
+}
+
+.wg-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.wg-btn.ghost {
+  background: none;
+  color: var(--wg-ink);
+  border-color: var(--wg-line);
+}
+
+.wg-hint {
+  font-size: 12.5px;
+  color: var(--wg-ink-faint);
+  line-height: 1.5;
+}
+
+.wg-hint.center {
+  text-align: center;
+  margin-top: 14px;
+}
+
+.wg-error {
+  background: rgba(232, 112, 95, 0.12);
+  border: 1px solid rgba(232, 112, 95, 0.4);
+  color: #E8705F;
+  border-radius: 10px;
+  padding: 11px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+}
+
+.wg-done {
+  text-align: center;
+  padding: 40px 10px;
+}
+
+.wg-done-mark {
+  width: 62px;
+  height: 62px;
+  margin: 0 auto 20px;
+  border-radius: 50%;
+  background: var(--wg-accent);
+  color: #14140F;
+  font-size: 30px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wg-done h2 {
+  font-size: 24px;
+  margin: 0 0 8px;
+}
+
+.wg-done-sub {
+  font-size: 15px;
+  color: var(--wg-ink);
+  margin: 0 0 14px;
+}
+
+.wg-done .wg-btn {
+  margin-top: 22px;
+}

@@ -137,8 +137,17 @@ export function BookingsTab({
                   <tr key={b.id}>
                     <td className="num">#{b.id}</td>
                     <td>
-                      <div style={{ fontWeight: 600 }}>{b.customername}</div>
-                      <div className="cell-sub">{b.customerphone || b.customeremail}</div>
+                      <div style={{ fontWeight: 600 }}>
+                        {b.customername}
+                        {b.source === 'widget' && (
+                          <span className="badge info" style={{ marginLeft: 6, fontSize: 10 }} title="Записався через віджет на сторонньому сайті">
+                            віджет
+                          </span>
+                        )}
+                      </div>
+                      <div className="cell-sub">
+                        {b.customerphone || (String(b.customeremail).endsWith('@phone.local') ? '' : b.customeremail)}
+                      </div>
                       {b.clientTags?.length > 0 && (
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 6 }}>
                           {b.clientTags.slice(0, 2).map((t: string) => (

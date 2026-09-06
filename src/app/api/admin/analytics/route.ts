@@ -172,6 +172,22 @@ export async function GET(req: NextRequest) {
       [from, to]
     );
 
+    /* ─── Звідки приходять записи ─── */
+    const { rows: sourceRows } = await pool.query(
+      `SELECT COALESCE(source, 'site') AS source,
+              COUNT(*) AS n,
+              COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE status = 'completed'), 0) AS revenue
+       FROM bookings b WHERE date >= $1 AND date <= $2
+       GROUP BY 1 ORDER BY n DESC`,
+      [from, to]
+    );
+
+    const SOURCE_LABEL: Record<string, string> = {
+      site: 'Сайт салону',
+      widget: 'Віджет на іншому сайті',
+      admin: 'Створено адміністратором',
+    };
+
     /* ─── Хто давно не приходив: готовий список для обдзвону ─── */
     const { rows: sleeping } = await pool.query(
       `SELECT LOWER(b.customerEmail) AS email,
@@ -241,6 +257,11 @@ export async function GET(req: NextRequest) {
         name: WEEKDAYS[Number(d.dow)] || '—',
         count: Number(d.n) || 0,
         revenue: round2(toNumber(d.revenue)),
+      })),
+      sources: sourceRows.map((s) => ({
+        name: SOURCE_LABEL[s.source] || s.source,
+        count: Number(s.n) || 0,
+        revenue: round2(toNumber(s.revenue)),
       })),
       sleeping: sleeping.map((s) => ({
         email: s.email,

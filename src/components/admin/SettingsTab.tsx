@@ -229,9 +229,101 @@ export function SettingsTab({
         </p>
       </div>
 
+      <WidgetCard barbers={barbers} />
+
       <button className="btn-primary" onClick={onSave} disabled={saving}>
         {saving ? 'Збереження…' : 'Зберегти всі налаштування'}
       </button>
+    </div>
+  );
+}
+
+/**
+ * Віджет онлайн-запису для чужого сайту. Барбер копіює готовий рядок
+ * і вставляє його собі — записи падають у той самий журнал із міткою «віджет».
+ */
+function WidgetCard({ barbers }: { barbers: any[] }) {
+  const [theme, setTheme] = useState('dark');
+  const [accent, setAccent] = useState('#C9A227');
+  const [barber, setBarber] = useState('');
+  const [copied, setCopied] = useState('');
+
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const params = new URLSearchParams({ theme });
+  if (accent) params.set('accent', accent);
+  if (barber) params.set('barber', barber);
+  const url = `${origin}/widget?${params.toString()}`;
+
+  const iframe = `<iframe src="${url}" style="width:100%;max-width:560px;height:760px;border:0;border-radius:14px" title="Онлайн-запис"></iframe>`;
+
+  const copy = (text: string, what: string) => {
+    navigator.clipboard?.writeText(text);
+    setCopied(what);
+    setTimeout(() => setCopied(''), 2500);
+  };
+
+  return (
+    <div className="card">
+      <div className="card-title">Віджет онлайн-запису</div>
+      <p className="card-hint" style={{ marginBottom: 16 }}>
+        Вставте цей код на будь-який сайт — Tilda, WordPress, Wix. Клієнт запишеться прямо там, без
+        реєстрації: досить імені й телефону. Запис одразу зʼявиться у вашому журналі з міткою «віджет».
+        Посиланням можна ділитися в Instagram — воно відкриється як окрема сторінка.
+      </p>
+
+      <div className="form-row">
+        <div className="form-field">
+          <label>Тема</label>
+          <select className="field" value={theme} onChange={(e) => setTheme(e.target.value)}>
+            <option value="dark">Темна</option>
+            <option value="light">Світла</option>
+          </select>
+        </div>
+        <div className="form-field">
+          <label>Колір кнопок</label>
+          <input className="field" type="color" value={accent} onChange={(e) => setAccent(e.target.value)} />
+        </div>
+        <div className="form-field">
+          <label>Тільки один майстер</label>
+          <select className="field" value={barber} onChange={(e) => setBarber(e.target.value)}>
+            <option value="">Усі майстри</option>
+            {barbers.map((b) => (
+              <option key={b.id} value={String(b.id)}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      </div>
+
+      <div className="form-field" style={{ marginBottom: 12 }}>
+        <label>Код для вставки на сайт</label>
+        <textarea className="field" rows={3} readOnly value={iframe} onFocus={(e) => e.target.select()} />
+      </div>
+
+      <div className="row-actions">
+        <button className="mini-btn" onClick={() => copy(iframe, 'code')}>
+          {copied === 'code' ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconCheck size={13} /> Скопійовано
+            </span>
+          ) : (
+            'Копіювати код'
+          )}
+        </button>
+        <button className="mini-btn" onClick={() => copy(url, 'link')}>
+          {copied === 'link' ? (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconCheck size={13} /> Скопійовано
+            </span>
+          ) : (
+            'Копіювати посилання'
+          )}
+        </button>
+        <a className="mini-btn" href={url} target="_blank" rel="noreferrer">
+          Відкрити віджет
+        </a>
+      </div>
     </div>
   );
 }
