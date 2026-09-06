@@ -19,6 +19,7 @@ export const metadata: Metadata = {
 import { Providers } from "@/components/Providers";
 import { Header } from "@/components/Header";
 import { InstallPWA } from "@/components/InstallPWA";
+import { SiteOnly } from "@/components/SiteOnly";
 import pool from "@/lib/db";
 
 export const dynamic = 'force-dynamic';
