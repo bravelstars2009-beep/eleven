@@ -131,9 +131,11 @@ export async function notifyStaff(text: string, barberId?: string | null) {
 
 /** Одноразова відправка: другий виклик з тим самим (bookingId, kind) нічого не робить. */
 export async function sendOnce(bookingId: number | null, kind: string, send: () => Promise<unknown>) {
+  // Без явної цілі: спрацьовує і на (booking_id, kind), і на індекс для
+  // глобальних розсилок, де booking_id порожній
   const { rowCount } = await pool.query(
     `INSERT INTO notification_log (booking_id, kind) VALUES ($1, $2)
-     ON CONFLICT (booking_id, kind) DO NOTHING`,
+     ON CONFLICT DO NOTHING`,
     [bookingId, kind]
   );
   if (!rowCount) return false;

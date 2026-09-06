@@ -42,6 +42,30 @@ export async function GET(request: Request) {
       }
     } catch (err) {}
 
+    // Табель перекриває загальні правила: якщо на цей день заданий рядок,
+    // саме він вирішує, чи працює майстер і в які години
+    let shift: { working: boolean; start?: string | null; end?: string | null } | null = null;
+    try {
+      await ensureSchema();
+      const shiftRes = await db.query(
+        `SELECT is_working, start_time, end_time FROM work_schedule WHERE barber_id = $1 AND date = $2`,
+        [String(barberId), date]
+      );
+      if (shiftRes.rows.length) {
+        shift = {
+          working: shiftRes.rows[0].is_working !== false,
+          start: shiftRes.rows[0].start_time,
+          end: shiftRes.rows[0].end_time,
+        };
+      }
+    } catch (err) {
+      // табель ще не створений — працюємо за загальними правилами
+    }
+
+    if (shift && !shift.working) {
+      return NextResponse.json({ availableSlots: [], dayOff: true });
+    }
+
     // Отримуємо всі активні записи для цього майстра на цю дату
     const { rows } = await db.query(
       `SELECT timeSlot, duration, endTime FROM bookings WHERE barberId = $1 AND date = $2 AND status = 'active'`,
@@ -78,24 +102,30 @@ export async function GET(request: Request) {
       }
     }
 
-    const availableSlots = allSlots.map(slot => {
-      const slotStart = timeToMins(slot);
-      const slotEnd = slotStart + reqDuration;
+    // Межі зміни з табеля, якщо вони задані на цей день
+    const shiftStart = shift?.start ? timeToMins(shift.start) : null;
+    const shiftEnd = shift?.end ? timeToMins(shift.end) : null;
 
-      // Якщо закінчується пізніше кінця робочого дня (лише якщо генерували автоматично або якщо є обмеження)
-      // Але для кастомних слотів просто перевіримо перетин з іншими бронюваннями
-      
-      // Перевіряємо перетин з кожним зайнятим інтервалом
-      // Перетин є, якщо slotStart < b.end && slotEnd > b.start
-      const hasOverlap = bookedIntervals.some(b => {
-        return slotStart < b.end && slotEnd > b.start;
+    const availableSlots = allSlots
+      .filter(slot => {
+        if (shiftStart === null || shiftEnd === null) return true;
+        const start = timeToMins(slot);
+        return start >= shiftStart && start + reqDuration <= shiftEnd;
+      })
+      .map(slot => {
+        const slotStart = timeToMins(slot);
+        const slotEnd = slotStart + reqDuration;
+
+        // Перетин є, якщо slotStart < b.end && slotEnd > b.start
+        const hasOverlap = bookedIntervals.some(b => {
+          return slotStart < b.end && slotEnd > b.start;
+        });
+
+        return {
+          time: slot,
+          available: !hasOverlap
+        };
       });
-
-      return {
-        time: slot,
-        available: !hasOverlap
-      };
-    });
 
     return NextResponse.json({ availableSlots });
   }

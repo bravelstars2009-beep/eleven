@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ensureSchema } from '@/lib/schema';
-import { sendDueReminders, sendReviewRequests } from '@/lib/notifications';
+import {
+  sendDueReminders,
+  sendReviewRequests,
+  applyRecurringPayroll,
+  sendPayrollReminder,
+} from '@/lib/notifications';
 import { alertLowStock } from '@/lib/inventory';
 
 export const dynamic = 'force-dynamic';
@@ -23,13 +28,22 @@ export async function GET(req: NextRequest) {
   try {
     await ensureSchema();
 
-    const [reminders, reviews, lowStock] = await Promise.all([
+    const [reminders, reviews, lowStock, recurring, payrollReminder] = await Promise.all([
       sendDueReminders(),
       sendReviewRequests(),
       alertLowStock(),
+      applyRecurringPayroll(),
+      sendPayrollReminder(),
     ]);
 
-    return NextResponse.json({ success: true, reminders, reviews, lowStock });
+    return NextResponse.json({
+      success: true,
+      reminders,
+      reviews,
+      lowStock,
+      recurring,
+      payrollReminder,
+    });
   } catch (err) {
     console.error('Cron notifications error:', err);
     return NextResponse.json({ error: 'Internal Error' }, { status: 500 });

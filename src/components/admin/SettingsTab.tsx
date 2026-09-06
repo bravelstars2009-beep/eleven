@@ -206,6 +206,23 @@ export function SettingsTab({
             </li>
           ))}
         </ul>
+        <div className="form-field" style={{ marginTop: 18 }}>
+          <label>Нагадувати розрахувати майстрів — число місяця</label>
+          <input
+            className="field"
+            type="number"
+            min={1}
+            max={28}
+            placeholder="Порожньо — не нагадувати"
+            value={settings.payroll_reminder_day}
+            onChange={(e) => set({ payroll_reminder_day: e.target.value })}
+          />
+          <p className="card-hint" style={{ marginTop: 8 }}>
+            У вказаний день бот надішле вам список майстрів із сумами до видачі. Сама виплата
+            лишається за вами: гроші з каси має випускати той, хто бачив, що їх фактично віддали.
+          </p>
+        </div>
+
         <p className="card-hint" style={{ marginTop: 14 }}>
           Розсилки запускає планувальник: викликайте <code>/api/cron/notifications</code> кожні 15–30 хвилин
           (Render Cron Job або cron-job.org). Повторні виклики безпечні — кожне повідомлення надсилається лише раз.

@@ -17,6 +17,7 @@ const DEFAULTS: Record<string, string> = {
   map_lat: '',
   map_lng: '',
   map_url: '',
+  payroll_reminder_day: '',
 };
 
 /** Ключі, які дозволено писати з адмінки. */

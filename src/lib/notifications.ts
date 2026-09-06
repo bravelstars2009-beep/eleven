@@ -145,6 +145,80 @@ export async function sendReviewRequests(): Promise<number> {
   return sent;
 }
 
+/**
+ * Постійні утримання та надбавки за поточний місяць.
+ * Це нарахування, а не рух грошей, тому нараховувати автоматично безпечно.
+ * Повторний запуск нічого не задвоїть — позначка [авто #id] у примітці.
+ */
+export async function applyRecurringPayroll(): Promise<number> {
+  const { date } = salonNow();
+  const monthStart = `${date.slice(0, 7)}-01`;
+
+  const { rows: rules } = await pool.query(
+    `SELECT id, barber_id, kind, amount, note FROM payroll_recurring WHERE active = true`
+  );
+
+  let applied = 0;
+  for (const rule of rules) {
+    const marker = `[авто #${rule.id}]`;
+    const { rows: exists } = await pool.query(
+      `SELECT 1 FROM payroll_entries
+       WHERE barber_id = $1 AND date >= $2 AND note LIKE $3 LIMIT 1`,
+      [String(rule.barber_id), monthStart, `%${marker}%`]
+    );
+    if (exists.length) continue;
+
+    await pool.query(
+      `INSERT INTO payroll_entries (barber_id, date, kind, amount, note, author)
+       VALUES ($1, $2, $3, $4, $5, 'auto')`,
+      [
+        String(rule.barber_id),
+        monthStart,
+        rule.kind,
+        toNumber(rule.amount),
+        `${rule.note || 'Постійне нарахування'} ${marker}`,
+      ]
+    );
+    applied += 1;
+  }
+  return applied;
+}
+
+/**
+ * Нагадування власнику розрахувати майстрів. Саме нагадування, а не виплата:
+ * гроші з каси має випускати людина, яка бачила, що їх фізично віддали.
+ */
+export async function sendPayrollReminder(): Promise<boolean> {
+  const cfg = await settings();
+  const day = Number(cfg.payroll_reminder_day || 0);
+  if (!day) return false;
+
+  const { date } = salonNow();
+  const dayOfMonth = Number(date.slice(8, 10));
+  if (dayOfMonth !== day) return false;
+
+  const month = date.slice(0, 7);
+  const { computePayroll, monthBounds } = await import('./payroll');
+  const bounds = monthBounds();
+  const payroll = await computePayroll({ from: bounds.from, to: bounds.to });
+
+  const owing = payroll.barbers.filter((b: any) => b.toPay > 0);
+  if (!owing.length) return false;
+
+  const lines = owing
+    .map((b: any) => `• ${escapeHtml(b.barberName)} — ${escapeHtml(formatUAH(b.toPay))}`)
+    .join('\n');
+  const total = owing.reduce((s: number, b: any) => s + b.toPay, 0);
+
+  return sendOnce(null, `payroll_reminder:${month}`, async () => {
+    await notifyStaff(
+      `<b>Пора розрахувати майстрів</b>\n\nЗа ${escapeHtml(month)} до видачі:\n\n${lines}\n\n` +
+        `Разом: <b>${escapeHtml(formatUAH(total))}</b>\n\n` +
+        `Відкрийте «Зарплата» в панелі та натисніть «Виплатити всім» — суми вже пораховані.`
+    );
+  });
+}
+
 /** Обробка натискання кнопки з оцінкою. */
 export async function saveRating(bookingId: number, rating: number, telegramId: string) {
   const { rows } = await pool.query(

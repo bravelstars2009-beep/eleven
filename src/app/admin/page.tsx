@@ -12,6 +12,7 @@ import { FinanceTab } from '@/components/admin/FinanceTab';
 import { InventoryTab } from '@/components/admin/InventoryTab';
 import { ReviewsTab } from '@/components/admin/ReviewsTab';
 import { BarbersTab } from '@/components/admin/BarbersTab';
+import { ScheduleTab } from '@/components/admin/ScheduleTab';
 import { ServicesTab } from '@/components/admin/ServicesTab';
 import { GalleryTab } from '@/components/admin/GalleryTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
@@ -25,7 +26,7 @@ import {
 const DEFAULT_SETTINGS = {
   phone: '', email: '', address: '', time_slots: '', days_off: '',
   admin_push_filter: 'all', hero_title: '', hero_description: '',
-  map_lat: '', map_lng: '', map_url: '',
+  map_lat: '', map_lng: '', map_url: '', payroll_reminder_day: '',
 };
 
 /** Заголовок і підзаголовок для кожного розділу — щоб було зрозуміло, де ти. */
@@ -37,7 +38,8 @@ const PAGES: Record<string, { title: string; subtitle: string }> = {
   finance: { title: 'Каса', subtitle: 'Зміни, операції, інкасація та звіт' },
   inventory: { title: 'Склад', subtitle: 'Залишки, технологічні карти й рух товару' },
   reviews: { title: 'Відгуки', subtitle: 'Оцінки клієнтів і рейтинг майстрів' },
-  barbers: { title: 'Майстри', subtitle: 'Графік, грейди та ставки' },
+  barbers: { title: 'Майстри', subtitle: 'Грейди, ставки та загальний графік' },
+  schedule: { title: 'Табель', subtitle: 'Графік змін по днях — його читає форма запису' },
   services: { title: 'Прайс', subtitle: 'Послуги, ціни й тривалість' },
   gallery: { title: 'Галерея', subtitle: 'Фото та відео на сайті' },
   staff: { title: 'Доступи', subtitle: 'Хто що бачить у панелі' },
@@ -228,6 +230,7 @@ export default function AdminPage() {
       label: 'Салон',
       items: [
         { id: 'barbers', label: 'Майстри', icon: <IconScissors size={17} />, perm: 'catalog.manage', count: barbers.length },
+        { id: 'schedule', label: 'Табель', icon: <IconCalendar size={17} />, perm: 'catalog.manage' },
         { id: 'services', label: 'Прайс', icon: <IconTag size={17} />, perm: 'catalog.manage', count: services.length },
         { id: 'inventory', label: 'Склад', icon: <IconBox size={17} />, perm: 'inventory.view' },
         { id: 'gallery', label: 'Галерея', icon: <IconImage size={17} />, perm: 'catalog.manage', count: gallery.length },
@@ -264,6 +267,7 @@ export default function AdminPage() {
     inventory: <InventoryTab services={services} />,
     reviews: <ReviewsTab />,
     barbers: <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />,
+    schedule: <ScheduleTab />,
     services: <ServicesTab services={services} setServices={setServices} barbers={barbers} onSaved={loadCatalog} />,
     gallery: <GalleryTab gallery={gallery} onChanged={loadCatalog} />,
     staff: <StaffTab barbers={barbers} />,

@@ -38,6 +38,38 @@ const DDL = `
   );
   CREATE INDEX IF NOT EXISTS idx_payroll_entries ON payroll_entries (barber_id, date);
 
+  /**
+   * Постійні утримання та надбавки: оренда крісла, форма, доплата за стаж.
+   * Нараховуються автоматично раз на місяць — грошей із каси не чіпають,
+   * тому автоматизувати їх безпечно, на відміну від самої виплати.
+   */
+  CREATE TABLE IF NOT EXISTS payroll_recurring (
+    id SERIAL PRIMARY KEY,
+    barber_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount NUMERIC(10,2) NOT NULL,
+    note TEXT,
+    active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_payroll_recurring ON payroll_recurring (barber_id);
+
+  /* ─── Табель: графік роботи по днях ───
+     Рядок тут перекриває загальні правила майстра (вихідні дні тижня
+     та робочі години), тож відпустку чи підміну видно поіменно. */
+  CREATE TABLE IF NOT EXISTS work_schedule (
+    id SERIAL PRIMARY KEY,
+    barber_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    is_working BOOLEAN NOT NULL DEFAULT true,
+    start_time TEXT,
+    end_time TEXT,
+    note TEXT,
+    author TEXT,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_schedule_day ON work_schedule (barber_id, date);
+
   /* ─── Доступи співробітників ─── */
   CREATE TABLE IF NOT EXISTS staff (
     id SERIAL PRIMARY KEY,
@@ -194,6 +226,10 @@ const DDL = `
     sent_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_once ON notification_log (booking_id, kind);
+  /* Разові розсилки без прив'язки до візиту (нагадування про зарплату тощо):
+     NULL у Postgres не конфліктує сам із собою, тож потрібен окремий індекс. */
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_notif_global
+    ON notification_log (kind) WHERE booking_id IS NULL;
 
   /* ─── Стан діалогу бота (очікування коментаря до відгуку тощо) ─── */
   CREATE TABLE IF NOT EXISTS bot_state (

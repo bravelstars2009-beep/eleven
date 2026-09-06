@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from 'react';
-import { IconRefresh, IconAlert, IconDownload, IconPlus, IconTrash, IconClose } from '@/components/Icons';
+import { IconRefresh, IconAlert, IconDownload, IconPlus, IconTrash, IconClose, IconCheck, IconCoins } from '@/components/Icons';
 
 function money(n: number) {
   return `${Number(n || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн`;
@@ -39,6 +39,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
   const [loading, setLoading] = useState(true);
   const [showDetails, setShowDetails] = useState(false);
   const [entryFor, setEntryFor] = useState<any | null>(null);
+  const [bulkOpen, setBulkOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -131,12 +132,22 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
           </span>
         </button>
         <button
-          className="mini-btn active"
+          className="mini-btn"
           onClick={() => setEntryFor({ barberId: barbers[0]?.id ?? '', kind: 'bonus', amount: '', note: '', date: to })}
           style={{ alignSelf: 'flex-end', height: 40 }}
         >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
             <IconPlus size={14} /> Премія / штраф / аванс
+          </span>
+        </button>
+        <button
+          className="mini-btn active"
+          onClick={() => setBulkOpen(true)}
+          disabled={!data?.barbers?.some((b: any) => b.toPay > 0)}
+          style={{ alignSelf: 'flex-end', height: 40 }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IconCheck size={14} /> Виплатити всім
           </span>
         </button>
       </div>
@@ -343,6 +354,8 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
         </>
       )}
 
+      <RecurringCard barbers={barbers} rules={data?.recurring || []} onChanged={load} />
+
       {entryFor && (
         <EntryModal
           draft={entryFor}
@@ -353,6 +366,293 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
             load();
           }}
         />
+      )}
+
+      {bulkOpen && (
+        <BulkPayoutModal
+          barbers={data?.barbers || []}
+          period={`${from} — ${to}`}
+          onClose={() => setBulkOpen(false)}
+          onDone={() => {
+            setBulkOpen(false);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Виплата одразу кільком майстрам. Суми вже пораховані — лишається зняти
+ * галочку з тих, кому сьогодні не видаємо, і підтвердити.
+ */
+function BulkPayoutModal({
+  barbers,
+  period,
+  onClose,
+  onDone,
+}: {
+  barbers: any[];
+  period: string;
+  onClose: () => void;
+  onDone: () => void;
+}) {
+  const owing = barbers.filter((b) => b.toPay > 0);
+  const [checked, setChecked] = useState<Record<string, boolean>>(
+    Object.fromEntries(owing.map((b) => [b.barberId, true]))
+  );
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [accountId, setAccountId] = useState('');
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/admin/finance')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.accounts?.length) return;
+        setAccounts(d.accounts);
+        const preferred = d.accounts.find((a: any) => a.isDefault) || d.accounts[0];
+        setAccountId(String(preferred.id));
+      })
+      .catch(() => {});
+  }, []);
+
+  const selected = owing.filter((b) => checked[b.barberId]);
+  const total = selected.reduce((s, b) => s + b.toPay, 0);
+
+  const submit = async () => {
+    setSaving(true);
+    const res = await fetch('/api/admin/payroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'bulk_payout',
+        accountId: accountId || null,
+        date,
+        note: `Розрахунок за ${period}`,
+        payouts: selected.map((b) => ({ barberId: b.barberId, amount: b.toPay })),
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
+    setSaving(false);
+    if (!res.ok) {
+      alert(json.error || 'Не вдалося виплатити');
+      return;
+    }
+    alert(`Виплачено ${json.paid} майстр(ам) на суму ${money(json.total)}.`);
+    onDone();
+  };
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <div className="modal-title">Виплата за період</div>
+            <div className="modal-sub">{period}</div>
+          </div>
+          <button className="mini-btn" onClick={onClose}><IconClose size={14} /></button>
+        </div>
+
+        {owing.length === 0 ? (
+          <div className="empty-state">Нікому виплачувати — усі розрахунки закриті.</div>
+        ) : (
+          <>
+            <div style={{ display: 'grid', gap: 8, marginBottom: 16 }}>
+              {owing.map((b) => (
+                <label className="option-row" key={b.barberId}>
+                  <input
+                    type="checkbox"
+                    checked={!!checked[b.barberId]}
+                    onChange={(e) => setChecked({ ...checked, [b.barberId]: e.target.checked })}
+                  />
+                  <div style={{ flex: 1 }}>
+                    <div className="option-title">{b.barberName}</div>
+                    <div className="option-hint">
+                      нараховано {money(b.accrued)} · вже видано {money(b.paidOut)}
+                    </div>
+                  </div>
+                  <div style={{ fontWeight: 700, color: 'var(--accent-strong)', fontVariantNumeric: 'tabular-nums' }}>
+                    {money(b.toPay)}
+                  </div>
+                </label>
+              ))}
+            </div>
+
+            <div className="form-row">
+              {accounts.length > 0 && (
+                <div className="form-field">
+                  <label>З якої каси</label>
+                  <select className="field" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                    {accounts.map((a) => (
+                      <option key={a.id} value={a.id}>
+                        {a.name} — залишок {money(a.balance)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div className="form-field">
+                <label>Дата виплати</label>
+                <input className="field" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+              </div>
+            </div>
+
+            <div className="card" style={{ marginBottom: 18 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 15 }}>
+                <span style={{ color: 'var(--ink-soft)' }}>Разом до видачі ({selected.length})</span>
+                <span style={{ fontWeight: 700, color: 'var(--accent-strong)' }}>{money(total)}</span>
+              </div>
+            </div>
+
+            <button className="btn-primary" onClick={submit} disabled={saving || selected.length === 0}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
+                <IconCheck size={15} />
+                {saving ? 'Виплачуємо…' : `Виплатити ${money(total)}`}
+              </span>
+            </button>
+            <p className="card-hint" style={{ marginTop: 12, textAlign: 'center' }}>
+              Сума спишеться з каси по статті «Зарплата». Переконайтесь, що гроші фактично видані.
+            </p>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** Постійні утримання та надбавки — нараховуються самі раз на місяць. */
+function RecurringCard({
+  barbers,
+  rules,
+  onChanged,
+}: {
+  barbers: any[];
+  rules: any[];
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState({ barberId: '', kind: 'fine', amount: '', note: '' });
+  const [saving, setSaving] = useState(false);
+
+  const save = async () => {
+    setSaving(true);
+    const res = await fetch('/api/admin/payroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'recurring', ...form }),
+    });
+    setSaving(false);
+    if (!res.ok) {
+      const j = await res.json().catch(() => ({}));
+      alert(j.error || 'Не вдалося зберегти');
+      return;
+    }
+    setForm({ barberId: '', kind: 'fine', amount: '', note: '' });
+    setOpen(false);
+    onChanged();
+  };
+
+  const remove = async (id: number) => {
+    if (!confirm('Прибрати постійне нарахування?')) return;
+    await fetch(`/api/admin/payroll?recurringId=${id}`, { method: 'DELETE' });
+    onChanged();
+  };
+
+  return (
+    <div className="card" style={{ marginTop: 20 }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+        <div>
+          <div className="card-title">
+            <IconCoins size={16} /> Постійні утримання та надбавки
+          </div>
+          <p className="card-hint">
+            Оренда крісла, форма, доплата за стаж. Нараховуються автоматично першого числа кожного
+            місяця. Це нарахування, а не видача грошей — касу вони не чіпають.
+          </p>
+        </div>
+        <button className="mini-btn" onClick={() => setOpen((v) => !v)}>
+          {open ? 'Згорнути' : 'Додати'}
+        </button>
+      </div>
+
+      {open && (
+        <div style={{ marginTop: 16 }}>
+          <div className="form-row">
+            <div className="form-field">
+              <label>Майстер</label>
+              <select
+                className="field"
+                value={form.barberId}
+                onChange={(e) => setForm({ ...form, barberId: e.target.value })}
+              >
+                <option value="">Оберіть</option>
+                {barbers.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </select>
+            </div>
+            <div className="form-field">
+              <label>Тип</label>
+              <select className="field" value={form.kind} onChange={(e) => setForm({ ...form, kind: e.target.value })}>
+                <option value="fine">Утримання</option>
+                <option value="bonus">Надбавка</option>
+              </select>
+            </div>
+            <div className="form-field">
+              <label>Сума за місяць, грн</label>
+              <input
+                className="field"
+                type="number"
+                value={form.amount}
+                onChange={(e) => setForm({ ...form, amount: e.target.value })}
+              />
+            </div>
+            <div className="form-field">
+              <label>Назва</label>
+              <input
+                className="field"
+                placeholder="Оренда крісла"
+                value={form.note}
+                onChange={(e) => setForm({ ...form, note: e.target.value })}
+              />
+            </div>
+          </div>
+          <button
+            className="mini-btn active"
+            onClick={save}
+            disabled={saving || !form.barberId || !Number(form.amount)}
+          >
+            {saving ? 'Збереження…' : 'Зберегти'}
+          </button>
+        </div>
+      )}
+
+      {rules.length > 0 && (
+        <div style={{ display: 'grid', gap: 8, marginTop: 16 }}>
+          {rules.map((r) => (
+            <div
+              key={r.id}
+              style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '10px 12px', border: '1px solid var(--line)', borderRadius: 'var(--radius-sm)' }}
+            >
+              <span className={`badge ${r.kind === 'fine' ? 'danger' : 'ok'}`}>
+                {r.kind === 'fine' ? 'Утримання' : 'Надбавка'}
+              </span>
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontWeight: 600, fontSize: 14 }}>{r.note || 'Без назви'}</div>
+                <div className="cell-sub">{r.barberName || `ID ${r.barberId}`}</div>
+              </div>
+              <div style={{ fontWeight: 700, fontVariantNumeric: 'tabular-nums' }}>
+                {r.kind === 'fine' ? '−' : '+'} {money(r.amount)}
+              </div>
+              <button className="mini-btn danger" onClick={() => remove(r.id)}>
+                <IconTrash size={13} />
+              </button>
+            </div>
+          ))}
+        </div>
       )}
     </div>
   );
