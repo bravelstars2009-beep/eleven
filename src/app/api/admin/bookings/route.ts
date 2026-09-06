@@ -5,6 +5,7 @@ import { requirePerm } from '@/lib/auth';
 import { REVENUE_SQL } from '@/lib/crm';
 import { calcPayout, parsePrice, toNumber, round2, formatUAH } from '@/lib/money';
 import { writeOffBooking, revertWriteOff, getRecipe, alertLowStock } from '@/lib/inventory';
+import { recordTransaction, removeBookingIncome, defaultAccountId } from '@/lib/finance';
 import { notifyClient, escapeHtml } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
@@ -81,7 +82,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     await ensureSchema();
-    const { id, status, finalPrice, note, consumption } = await req.json();
+    const { id, status, finalPrice, note, consumption, paymentAccountId } = await req.json();
 
     if (!id || !VALID_STATUSES.includes(status)) {
       return NextResponse.json({ error: 'Невірний статус' }, { status: 400 });
@@ -96,11 +97,13 @@ export async function PATCH(req: NextRequest) {
     const booking = rows[0];
     if (!booking) return NextResponse.json({ error: 'Запис не знайдено' }, { status: 404 });
 
-    // Повертаємо матеріали на склад, якщо візит більше не вважається виконаним
+    // Повертаємо матеріали на склад і знімаємо оплату з каси,
+    // якщо візит більше не вважається виконаним
     if (booking.status === 'completed' && status !== 'completed') {
       await revertWriteOff(Number(id), admin.email);
+      await removeBookingIncome(Number(id)).catch((e) => console.error('Cash revert failed:', e));
       await pool.query(
-        `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL WHERE id = $1`,
+        `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL, payment_account_id = NULL WHERE id = $1`,
         [id]
       );
     }
@@ -123,17 +126,34 @@ export async function PATCH(req: NextRequest) {
         deductMaterials: booking.deduct_materials !== false,
       });
 
+      // Оплата в касу: обраний рахунок або той, що за замовчуванням
+      const accountId = paymentAccountId ? Number(paymentAccountId) : await defaultAccountId();
+
       await pool.query(
         `UPDATE bookings
          SET status = 'completed', final_price = $1, material_cost = $2,
-             payout_amount = $3, payout_rate = $4, completed_at = CURRENT_TIMESTAMP, admin_note = COALESCE($5, admin_note)
-         WHERE id = $6`,
-        [payout.revenue, materialCost, payout.payout, rate, note ?? null, id]
+             payout_amount = $3, payout_rate = $4, completed_at = CURRENT_TIMESTAMP,
+             admin_note = COALESCE($5, admin_note), payment_account_id = $6
+         WHERE id = $7`,
+        [payout.revenue, materialCost, payout.payout, rate, note ?? null, accountId, id]
       );
+
+      if (accountId && payout.revenue > 0) {
+        await recordTransaction({
+          accountId,
+          direction: 'income',
+          amount: payout.revenue,
+          categoryKey: 'service',
+          bookingId: Number(id),
+          barberId: booking.barberid,
+          note: `${booking.servicename || 'Послуга'} — ${booking.customername}`,
+          author: admin.email,
+        }).catch((e) => console.error('Cash income failed:', e));
+      }
 
       await alertLowStock();
 
-      response = { success: true, status, payout, writtenOff: writeOff.lines };
+      response = { success: true, status, payout, writtenOff: writeOff.lines, accountId };
     } else {
       await pool.query(`UPDATE bookings SET status = $1, admin_note = COALESCE($2, admin_note) WHERE id = $3`, [
         status,
@@ -192,8 +212,9 @@ export async function DELETE(req: NextRequest) {
     const id = new URL(req.url).searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'Missing ID' }, { status: 400 });
 
-    // Повертаємо матеріали, щоб видалення запису не «з'їдало» склад
+    // Повертаємо матеріали і знімаємо оплату, щоб видалення не «з'їдало» склад і касу
     await revertWriteOff(Number(id), admin.email).catch(() => {});
+    await removeBookingIncome(Number(id)).catch(() => {});
     await pool.query(`DELETE FROM notification_log WHERE booking_id = $1`, [id]);
     await pool.query(`DELETE FROM bookings WHERE id = $1`, [id]);
 

@@ -4,6 +4,7 @@ import { ensureSchema } from '@/lib/schema';
 import { requirePerm } from '@/lib/auth';
 import { computePayroll, monthBounds, ENTRY_KINDS } from '@/lib/payroll';
 import { toNumber } from '@/lib/money';
+import { recordTransaction, removePayrollExpense, defaultAccountId } from '@/lib/finance';
 
 export const dynamic = 'force-dynamic';
 
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
 
   try {
     await ensureSchema();
-    const { barberId, date, kind, amount, note } = await req.json();
+    const { barberId, date, kind, amount, note, accountId } = await req.json();
 
     if (!barberId || !date || !ENTRY_KINDS.includes(kind)) {
       return NextResponse.json({ error: 'Вкажіть майстра, дату та тип операції' }, { status: 400 });
@@ -45,13 +46,34 @@ export async function POST(req: NextRequest) {
     const value = Math.abs(toNumber(amount));
     if (!value) return NextResponse.json({ error: 'Сума має бути більшою за нуль' }, { status: 400 });
 
-    await pool.query(
+    const { rows } = await pool.query(
       `INSERT INTO payroll_entries (barber_id, date, kind, amount, note, author)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
       [String(barberId), date, kind, value, note || null, staff.email]
     );
+    const entryId = Number(rows[0].id);
 
-    return NextResponse.json({ success: true });
+    // Аванс і виплата — це реальні гроші з каси. Премія та штраф лише
+    // змінюють нарахування і в касі не відображаються.
+    let cashAccountId: number | null = null;
+    if (kind === 'advance' || kind === 'payout') {
+      cashAccountId = accountId ? Number(accountId) : await defaultAccountId();
+      if (cashAccountId) {
+        await recordTransaction({
+          accountId: cashAccountId,
+          direction: 'expense',
+          amount: value,
+          categoryKey: 'salary',
+          barberId: String(barberId),
+          payrollEntryId: entryId,
+          note: note || (kind === 'advance' ? 'Аванс' : 'Виплата зарплати'),
+          date,
+          author: staff.email,
+        }).catch((e) => console.error('Cash payout failed:', e));
+      }
+    }
+
+    return NextResponse.json({ success: true, id: entryId, cashAccountId });
   } catch (err) {
     console.error('Payroll POST error:', err);
     return NextResponse.json({ error: 'Не вдалося зберегти операцію' }, { status: 500 });
@@ -67,6 +89,8 @@ export async function DELETE(req: NextRequest) {
     await ensureSchema();
     const id = new URL(req.url).searchParams.get('id');
     if (!id) return NextResponse.json({ error: 'Не вказано id' }, { status: 400 });
+    // Разом із операцією прибираємо і рух по касі, щоб залишок не розʼїхався
+    await removePayrollExpense(Number(id)).catch((e) => console.error('Cash revert failed:', e));
     await pool.query(`DELETE FROM payroll_entries WHERE id = $1`, [id]);
     return NextResponse.json({ success: true });
   } catch (err) {

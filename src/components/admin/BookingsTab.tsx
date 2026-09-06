@@ -250,6 +250,8 @@ function CloseVisitModal({
   const [consumption, setConsumption] = useState<Record<number, string>>({});
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [accounts, setAccounts] = useState<any[]>([]);
+  const [accountId, setAccountId] = useState<string>('');
 
   useEffect(() => {
     (async () => {
@@ -265,6 +267,17 @@ function CloseVisitModal({
       (data.lines || []).forEach((l: any) => (initial[l.item_id] = String(l.qty)));
       setConsumption(initial);
     })();
+
+    // Куди зарахувати оплату. Якщо каси не налаштовані — блок просто не показуємо
+    fetch('/api/admin/finance')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.accounts?.length) return;
+        setAccounts(d.accounts);
+        const preferred = d.accounts.find((a: any) => a.isDefault) || d.accounts[0];
+        setAccountId(String(preferred.id));
+      })
+      .catch(() => {});
   }, [booking.id]);
 
   const rate = Number(booking.commissionRate || 35);
@@ -286,6 +299,7 @@ function CloseVisitModal({
         id: booking.id,
         status: 'completed',
         finalPrice: revenue,
+        paymentAccountId: accountId || null,
         note: note || null,
         consumption: Object.fromEntries(
           Object.entries(consumption).map(([k, v]) => [k, parseFloat(v) || 0])
@@ -311,9 +325,21 @@ function CloseVisitModal({
           </button>
         </div>
 
-        <div className="form-field" style={{ marginBottom: 18 }}>
-          <label>Фактична сума чека, грн</label>
-          <input className="field" type="number" step="1" value={price} onChange={(e) => setPrice(e.target.value)} />
+        <div className="form-row" style={{ marginBottom: 18 }}>
+          <div className="form-field">
+            <label>Фактична сума чека, грн</label>
+            <input className="field" type="number" step="1" value={price} onChange={(e) => setPrice(e.target.value)} />
+          </div>
+          {accounts.length > 0 && (
+            <div className="form-field">
+              <label>Чим заплатили</label>
+              <select className="field" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
+                {accounts.map((a) => (
+                  <option key={a.id} value={a.id}>{a.name}</option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         <div className="card" style={{ marginBottom: 18 }}>
@@ -386,6 +412,7 @@ function CloseVisitModal({
           </span>
         </button>
         <p className="card-hint" style={{ marginTop: 12, textAlign: 'center' }}>
+          {accounts.length > 0 && 'Сума одразу зайде в обрану касу. '}
           Через годину після проведення клієнт отримає в Telegram запит на оцінку від 1 до 5.
         </p>
       </div>

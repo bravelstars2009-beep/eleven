@@ -372,6 +372,22 @@ function EntryModal({
   const [form, setForm] = useState(draft);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [accounts, setAccounts] = useState<any[]>([]);
+
+  // Аванс і виплата — реальні гроші, тому їх треба провести через касу
+  const movesCash = form.kind === 'advance' || form.kind === 'payout';
+
+  useEffect(() => {
+    fetch('/api/admin/finance')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d?.accounts?.length) return;
+        setAccounts(d.accounts);
+        const preferred = d.accounts.find((a: any) => a.isDefault) || d.accounts[0];
+        setForm((f: any) => ({ ...f, accountId: String(preferred.id) }));
+      })
+      .catch(() => {});
+  }, []);
 
   const save = async () => {
     setSaving(true);
@@ -459,6 +475,27 @@ function EntryModal({
             />
           </div>
         </div>
+
+        {movesCash && accounts.length > 0 && (
+          <div className="form-field" style={{ marginBottom: 14 }}>
+            <label>З якої каси видали</label>
+            <select
+              className="field"
+              value={form.accountId || ''}
+              onChange={(e) => setForm({ ...form, accountId: e.target.value })}
+            >
+              {accounts.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {a.name} — залишок {money(a.balance)}
+                </option>
+              ))}
+            </select>
+            <p className="card-hint" style={{ marginTop: 8 }}>
+              Сума одразу спишеться з каси по статті «Зарплата». Премія і штраф касу не чіпають —
+              вони лише міняють нарахування.
+            </p>
+          </div>
+        )}
 
         <div className="form-field" style={{ marginBottom: 18 }}>
           <label>Коментар</label>

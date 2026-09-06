@@ -112,6 +112,68 @@ const DDL = `
   CREATE INDEX IF NOT EXISTS idx_moves_item ON inventory_moves (item_id);
   CREATE INDEX IF NOT EXISTS idx_moves_booking ON inventory_moves (booking_id);
 
+  /* ─── Каса та фінанси ─── */
+  CREATE TABLE IF NOT EXISTS cash_accounts (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'cash',
+    balance NUMERIC(12,2) NOT NULL DEFAULT 0,
+    is_default BOOLEAN DEFAULT false,
+    archived BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS finance_categories (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    direction TEXT NOT NULL,
+    system_key TEXT UNIQUE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+
+  CREATE TABLE IF NOT EXISTS cash_shifts (
+    id SERIAL PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES cash_accounts(id) ON DELETE CASCADE,
+    opened_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    opened_by TEXT,
+    opening_amount NUMERIC(12,2) NOT NULL DEFAULT 0,
+    closed_at TIMESTAMP,
+    closed_by TEXT,
+    counted_amount NUMERIC(12,2),
+    expected_amount NUMERIC(12,2),
+    difference NUMERIC(12,2),
+    note TEXT
+  );
+  /* Одна відкрита зміна на касу — друга просто не створиться */
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_shift_one_open
+    ON cash_shifts (account_id) WHERE closed_at IS NULL;
+
+  CREATE TABLE IF NOT EXISTS cash_transactions (
+    id SERIAL PRIMARY KEY,
+    account_id INTEGER NOT NULL REFERENCES cash_accounts(id) ON DELETE CASCADE,
+    shift_id INTEGER REFERENCES cash_shifts(id) ON DELETE SET NULL,
+    direction TEXT NOT NULL,
+    amount NUMERIC(12,2) NOT NULL,
+    category_id INTEGER REFERENCES finance_categories(id) ON DELETE SET NULL,
+    booking_id INTEGER,
+    barber_id TEXT,
+    payroll_entry_id INTEGER,
+    transfer_to INTEGER,
+    date TEXT NOT NULL,
+    note TEXT,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS payroll_entry_id INTEGER;
+  CREATE INDEX IF NOT EXISTS idx_tx_payroll ON cash_transactions (payroll_entry_id);
+  CREATE INDEX IF NOT EXISTS idx_tx_account_date ON cash_transactions (account_id, date);
+  CREATE INDEX IF NOT EXISTS idx_tx_shift ON cash_transactions (shift_id);
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_booking_service
+    ON cash_transactions (booking_id) WHERE booking_id IS NOT NULL AND direction = 'income';
+
+  /* Куди і чим заплатили за візит */
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_account_id INTEGER;
+
   /* ─── Відгуки (автозбір через Telegram) ─── */
   CREATE TABLE IF NOT EXISTS reviews (
     id SERIAL PRIMARY KEY,
@@ -160,6 +222,30 @@ export async function ensureSchema(): Promise<void> {
         ORDER BY b.customerEmail, b.id DESC
         ON CONFLICT (email) DO NOTHING;
       `);
+
+      // Базові статті доходів і витрат — щоб каса працювала одразу після встановлення
+      await pool.query(`
+        INSERT INTO finance_categories (name, direction, system_key) VALUES
+          ('Послуги', 'income', 'service'),
+          ('Продаж товару', 'income', 'goods'),
+          ('Інший дохід', 'income', 'other_income'),
+          ('Зарплата', 'expense', 'salary'),
+          ('Закупівля витратників', 'expense', 'supplies'),
+          ('Оренда', 'expense', 'rent'),
+          ('Інкасація', 'expense', 'collection'),
+          ('Інші витрати', 'expense', 'other_expense')
+        ON CONFLICT (system_key) DO NOTHING;
+      `);
+
+      // Дві каси за замовчуванням: готівка і термінал
+      const { rows: accounts } = await pool.query(`SELECT count(*)::int AS n FROM cash_accounts`);
+      if (accounts[0].n === 0) {
+        await pool.query(`
+          INSERT INTO cash_accounts (name, kind, is_default) VALUES
+            ('Готівка', 'cash', true),
+            ('Термінал', 'card', false);
+        `);
+      }
     })().catch((err) => {
       ready = null;
       throw err;

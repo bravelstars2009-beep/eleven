@@ -13,6 +13,7 @@ import { ServicesTab } from '@/components/admin/ServicesTab';
 import { GalleryTab } from '@/components/admin/GalleryTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
 import { StaffTab } from '@/components/admin/StaffTab';
+import { FinanceTab } from '@/components/admin/FinanceTab';
 import {
   IconCalendar,
   IconUsers,
@@ -29,7 +30,7 @@ import {
 } from '@/components/Icons';
 
 type TabId =
-  | 'bookings' | 'clients' | 'payroll' | 'inventory' | 'reviews'
+  | 'bookings' | 'clients' | 'payroll' | 'finance' | 'inventory' | 'reviews'
   | 'barbers' | 'services' | 'gallery' | 'staff' | 'settings';
 
 const DEFAULT_SETTINGS = {
@@ -101,6 +102,7 @@ export default function AdminPage() {
           data.permissions?.includes('bookings.view.all') ? 'bookings'
           : data.permissions?.includes('clients.view') ? 'clients'
           : data.permissions?.includes('payroll.view.all') ? 'payroll'
+          : data.permissions?.includes('finance.view') ? 'finance'
           : data.permissions?.includes('inventory.view') ? 'inventory'
           : null;
         if (first) setTab(first);
@@ -172,7 +174,7 @@ export default function AdminPage() {
   }
 
   // Майстер сюди не заходить — у нього власний кабінет
-  if (!me?.signedIn || (!allow('bookings.view.all') && !allow('clients.view') && !allow('payroll.view.all') && !allow('inventory.view'))) {
+  if (!me?.signedIn || ![ 'bookings.view.all', 'clients.view', 'payroll.view.all', 'finance.view', 'inventory.view' ].some(allow)) {
     return (
       <main>
         <div className="container admin-shell" style={{ maxWidth: 560 }}>
@@ -202,6 +204,7 @@ export default function AdminPage() {
     { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={15} />, count: bookings.length, perm: 'bookings.view.all' },
     { id: 'clients', label: 'Клієнти', icon: <IconUsers size={15} />, perm: 'clients.view' },
     { id: 'payroll', label: 'Зарплата', icon: <IconWallet size={15} />, perm: 'payroll.view.all' },
+    { id: 'finance', label: 'Каса', icon: <IconWallet size={15} />, perm: 'finance.view' },
     { id: 'inventory', label: 'Склад', icon: <IconBox size={15} />, perm: 'inventory.view' },
     { id: 'reviews', label: 'Відгуки', icon: <IconStar size={15} />, perm: 'reviews.view.all' },
     { id: 'barbers', label: 'Майстри', icon: <IconScissors size={15} />, count: barbers.length, perm: 'catalog.manage' },
@@ -264,6 +267,7 @@ export default function AdminPage() {
         )}
         {activeTab === 'clients' && <ClientsTab barbers={barbers} />}
         {activeTab === 'payroll' && <PayrollTab barbers={barbers} />}
+        {activeTab === 'finance' && <FinanceTab barbers={barbers} />}
         {activeTab === 'inventory' && <InventoryTab services={services} />}
         {activeTab === 'reviews' && <ReviewsTab />}
         {activeTab === 'barbers' && <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />}
