@@ -279,6 +279,102 @@ const DDL = `
     payload TEXT,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
+
+  /* ─── Лояльність ───
+     Гроші заходять у касу тоді, коли клієнт платить: поповнює депозит,
+     купує сертифікат чи абонемент. Списання при візиті касу вже не чіпає,
+     інакше та сама гривня порахувалася б двічі. */
+
+  ALTER TABLE clients ADD COLUMN IF NOT EXISTS balance NUMERIC(10,2) NOT NULL DEFAULT 0;
+
+  /* Рух по особистому рахунку клієнта */
+  CREATE TABLE IF NOT EXISTS client_ledger (
+    id SERIAL PRIMARY KEY,
+    client_email TEXT NOT NULL,
+    date TEXT NOT NULL,
+    amount NUMERIC(10,2) NOT NULL,
+    reason TEXT NOT NULL,
+    booking_id INTEGER,
+    note TEXT,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_ledger_client ON client_ledger (client_email, id DESC);
+
+  /* Подарункові сертифікати: номінал витрачається частинами */
+  CREATE TABLE IF NOT EXISTS certificates (
+    id SERIAL PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    nominal NUMERIC(10,2) NOT NULL,
+    balance NUMERIC(10,2) NOT NULL,
+    sold_price NUMERIC(10,2) NOT NULL DEFAULT 0,
+    client_email TEXT,
+    client_name TEXT,
+    issued_date TEXT NOT NULL,
+    expires_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    note TEXT,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+
+  /* Списання з сертифіката — щоб перевідкриття візиту повернуло рівно стільки ж */
+  CREATE TABLE IF NOT EXISTS certificate_uses (
+    id SERIAL PRIMARY KEY,
+    certificate_id INTEGER NOT NULL REFERENCES certificates(id) ON DELETE CASCADE,
+    booking_id INTEGER,
+    amount NUMERIC(10,2) NOT NULL,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_cert_uses ON certificate_uses (booking_id);
+
+  /* Шаблон абонемента: «5 стрижок за ціною 4» */
+  CREATE TABLE IF NOT EXISTS abonement_plans (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    service_id INTEGER,
+    service_name TEXT,
+    visits INTEGER NOT NULL DEFAULT 1,
+    price NUMERIC(10,2) NOT NULL DEFAULT 0,
+    valid_days INTEGER NOT NULL DEFAULT 180,
+    archived BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+
+  /* Проданий абонемент конкретному клієнту */
+  CREATE TABLE IF NOT EXISTS client_abonements (
+    id SERIAL PRIMARY KEY,
+    plan_id INTEGER REFERENCES abonement_plans(id) ON DELETE SET NULL,
+    plan_name TEXT NOT NULL,
+    service_id INTEGER,
+    client_email TEXT NOT NULL,
+    client_name TEXT,
+    visits_total INTEGER NOT NULL,
+    visits_left INTEGER NOT NULL,
+    price NUMERIC(10,2) NOT NULL DEFAULT 0,
+    visit_value NUMERIC(10,2) NOT NULL DEFAULT 0,
+    issued_date TEXT NOT NULL,
+    expires_date TEXT,
+    status TEXT NOT NULL DEFAULT 'active',
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_abon_client ON client_abonements (client_email);
+
+  /* Накопичувальна знижка: поріг витрат — і відсоток застосовується сам */
+  CREATE TABLE IF NOT EXISTS loyalty_tiers (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    min_spent NUMERIC(10,2) NOT NULL DEFAULT 0,
+    discount NUMERIC(5,2) NOT NULL DEFAULT 0,
+    active BOOLEAN DEFAULT true
+  );
+
+  /* Чим оплачено візит — щоб звіт бачив різницю між готівкою і абонементом */
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT;
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_ref INTEGER;
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS discount NUMERIC(10,2) NOT NULL DEFAULT 0;
 `;
 
 export async function ensureSchema(): Promise<void> {
@@ -305,6 +401,7 @@ export async function ensureSchema(): Promise<void> {
         INSERT INTO finance_categories (name, direction, system_key) VALUES
           ('Послуги', 'income', 'service'),
           ('Продаж товару', 'income', 'goods'),
+          ('Абонементи, сертифікати, депозит', 'income', 'loyalty'),
           ('Інший дохід', 'income', 'other_income'),
           ('Зарплата', 'expense', 'salary'),
           ('Закупівля витратників', 'expense', 'supplies'),

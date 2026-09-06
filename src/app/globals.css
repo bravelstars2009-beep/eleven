@@ -2483,3 +2483,71 @@ table.data td.num {
   .sale-layout { grid-template-columns: 1fr; }
   .sale-catalog { max-height: 240px; }
 }
+
+/* ─────────── Лояльність ─────────── */
+
+.card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+}
+
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.plan-card {
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  padding: 16px;
+}
+
+.plan-name {
+  font-weight: 700;
+  font-size: 14.5px;
+  margin-bottom: 4px;
+}
+
+.plan-price {
+  font-family: var(--font-serif);
+  font-size: 24px;
+  color: var(--accent-strong);
+  margin-bottom: 6px;
+}
+
+/* Код сертифіката диктують уголос — тому великий і моноширинний */
+.cert-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 30px;
+  letter-spacing: 4px;
+  text-align: center;
+  padding: 22px;
+  margin: 18px 0 22px;
+  background: var(--surface-2);
+  border: 1px dashed var(--accent-line);
+  border-radius: var(--radius);
+  color: var(--accent-strong);
+  user-select: all;
+}
+
+/* Дія всередині тексту підказки — виглядає як посилання, а не як кнопка */
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  color: var(--accent-strong);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.link-btn:hover {
+  color: var(--ink);
+}

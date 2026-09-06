@@ -252,6 +252,11 @@ function CloseVisitModal({
   const [saving, setSaving] = useState(false);
   const [accounts, setAccounts] = useState<any[]>([]);
   const [accountId, setAccountId] = useState<string>('');
+  const [loyalty, setLoyalty] = useState<any>(null);
+  const [method, setMethod] = useState('cash');
+  const [abonementId, setAbonementId] = useState('');
+  const [certCode, setCertCode] = useState('');
+  const [error, setError] = useState('');
 
   useEffect(() => {
     (async () => {
@@ -267,6 +272,19 @@ function CloseVisitModal({
       (data.lines || []).forEach((l: any) => (initial[l.item_id] = String(l.qty)));
       setConsumption(initial);
     })();
+
+    // Депозит, абонементи й накопичувальна знижка цього клієнта
+    if (booking.customeremail) {
+      fetch(`/api/admin/loyalty?email=${encodeURIComponent(booking.customeremail)}`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!d) return;
+          setLoyalty(d);
+          const abon = (d.abonements || [])[0];
+          if (abon) setAbonementId(String(abon.id));
+        })
+        .catch(() => {});
+    }
 
     // Куди зарахувати оплату. Якщо каси не налаштовані — блок просто не показуємо
     fetch('/api/admin/finance')
@@ -287,12 +305,17 @@ function CloseVisitModal({
     0
   );
   const revenue = parseFloat(price) || 0;
-  const base = deductMaterials ? Math.max(0, revenue - materialCost) : revenue;
+
+  const abonement = (loyalty?.abonements || []).find((a: any) => String(a.id) === abonementId);
+  // Абонемент уже оплачений — майстер отримує відсоток із ціни візиту в ньому
+  const paid = method === 'abonement' && abonement ? abonement.visitValue : revenue;
+  const base = deductMaterials ? Math.max(0, paid - materialCost) : paid;
   const payout = (base * rate) / 100;
 
   const submit = async () => {
     setSaving(true);
-    await fetch('/api/admin/bookings', {
+    setError('');
+    const res = await fetch('/api/admin/bookings', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -300,6 +323,11 @@ function CloseVisitModal({
         status: 'completed',
         finalPrice: revenue,
         paymentAccountId: accountId || null,
+        payment: {
+          method,
+          abonementId: method === 'abonement' ? abonementId : null,
+          certificateCode: method === 'certificate' ? certCode.trim() : null,
+        },
         note: note || null,
         consumption: Object.fromEntries(
           Object.entries(consumption).map(([k, v]) => [k, parseFloat(v) || 0])
@@ -307,7 +335,17 @@ function CloseVisitModal({
       }),
     });
     setSaving(false);
+    if (!res.ok) {
+      const json = await res.json().catch(() => ({}));
+      setError(json.error || 'Не вдалося провести візит');
+      return;
+    }
     onDone();
+  };
+
+  const applyDiscount = () => {
+    if (!loyalty?.discount) return;
+    setPrice(String(Math.round(revenue * (1 - loyalty.discount / 100))));
   };
 
   return (
@@ -330,9 +368,22 @@ function CloseVisitModal({
             <label>Фактична сума чека, грн</label>
             <input className="field" type="number" step="1" value={price} onChange={(e) => setPrice(e.target.value)} />
           </div>
-          {accounts.length > 0 && (
+          <div className="form-field">
+            <label>Спосіб оплати</label>
+            <select className="field" value={method} onChange={(e) => setMethod(e.target.value)}>
+              <option value="cash">Готівка або картка</option>
+              <option value="balance" disabled={!loyalty?.balance}>
+                Депозит клієнта{loyalty ? ` (${money(loyalty.balance)})` : ''}
+              </option>
+              <option value="abonement" disabled={!loyalty?.abonements?.length}>
+                Абонемент{loyalty?.abonements?.length ? ` (${loyalty.abonements.length})` : ''}
+              </option>
+              <option value="certificate">Сертифікат</option>
+            </select>
+          </div>
+          {method === 'cash' && accounts.length > 0 && (
             <div className="form-field">
-              <label>Чим заплатили</label>
+              <label>Куди зарахувати</label>
               <select className="field" value={accountId} onChange={(e) => setAccountId(e.target.value)}>
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>{a.name}</option>
@@ -340,7 +391,58 @@ function CloseVisitModal({
               </select>
             </div>
           )}
+          {method === 'abonement' && (
+            <div className="form-field">
+              <label>Який абонемент</label>
+              <select className="field" value={abonementId} onChange={(e) => setAbonementId(e.target.value)}>
+                {(loyalty?.abonements || []).map((a: any) => (
+                  <option key={a.id} value={String(a.id)}>
+                    {a.name} — лишилось {a.visitsLeft}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          {method === 'certificate' && (
+            <div className="form-field">
+              <label>Код сертифіката</label>
+              <input
+                className="field"
+                placeholder="ABCD-1234"
+                value={certCode}
+                onChange={(e) => setCertCode(e.target.value.toUpperCase())}
+              />
+            </div>
+          )}
         </div>
+
+        {loyalty?.tier && (
+          <div className="notice ok" style={{ marginBottom: 18 }}>
+            <strong>{loyalty.tier.name}</strong> — накопичувальна знижка {loyalty.discount}% (клієнт
+            залишив {money(loyalty.spent)}).{' '}
+            <button className="link-btn" onClick={applyDiscount}>
+              Застосувати до чека
+            </button>
+          </div>
+        )}
+        {!loyalty?.tier && loyalty?.nextTier && (
+          <div className="notice" style={{ marginBottom: 18 }}>
+            До рівня «{loyalty.nextTier.name}» ({loyalty.nextTier.discount}%) клієнту лишилось
+            витратити {money(loyalty.toNext)}.
+          </div>
+        )}
+        {method === 'abonement' && abonement && (
+          <div className="notice" style={{ marginBottom: 18 }}>
+            Візит спишеться з абонемента «{abonement.name}» — лишиться {abonement.visitsLeft - 1} з{' '}
+            {abonement.visitsTotal}. У касу нічого не зайде: гроші вже отримали при продажу, а відсоток
+            майстру рахується з {money(abonement.visitValue)} за візит.
+          </div>
+        )}
+        {method === 'balance' && loyalty && (
+          <div className="notice" style={{ marginBottom: 18 }}>
+            Спишемо {money(revenue)} з депозиту. Залишиться {money(Math.max(0, loyalty.balance - revenue))}.
+          </div>
+        )}
 
         <div className="card" style={{ marginBottom: 18 }}>
           <div className="card-title">Списання зі складу</div>
@@ -385,15 +487,24 @@ function CloseVisitModal({
           <div className="card-title">Розрахунок зарплати</div>
           <div style={{ display: 'grid', gap: 8, fontSize: 14 }}>
             <Row label="Чек" value={money(revenue)} />
+            {method === 'abonement' && abonement && (
+              <Row label="Зараховано з абонемента" value={money(paid)} />
+            )}
             <Row
               label={deductMaterials ? 'Матеріали за техкартою' : 'Матеріали (не впливають на відсоток)'}
               value={`− ${money(materialCost)}`}
             />
             <Row label="База для відсотка" value={money(base)} strong />
             <Row label={`Ставка майстра (${rate}%)`} value={money(payout)} accent />
-            <Row label="Лишається салону" value={money(revenue - materialCost - payout)} />
+            <Row label="Лишається салону" value={money(paid - materialCost - payout)} />
           </div>
         </div>
+
+        {error && (
+          <div className="notice danger" style={{ marginBottom: 18 }}>
+            {error}
+          </div>
+        )}
 
         <div className="form-field" style={{ marginBottom: 18 }}>
           <label>Нотатка до візиту</label>
@@ -405,14 +516,19 @@ function CloseVisitModal({
           />
         </div>
 
-        <button className="btn-primary" onClick={submit} disabled={saving || !revenue}>
+        <button
+          className="btn-primary"
+          onClick={submit}
+          disabled={saving || !revenue || (method === 'certificate' && !certCode.trim())}
+        >
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, justifyContent: 'center' }}>
             <IconCheck size={15} />
             {saving ? 'Проводимо…' : 'Провести та списати матеріали'}
           </span>
         </button>
         <p className="card-hint" style={{ marginTop: 12, textAlign: 'center' }}>
-          {accounts.length > 0 && 'Сума одразу зайде в обрану касу. '}
+          {method === 'cash' && accounts.length > 0 && 'Сума одразу зайде в обрану касу. '}
+          {method !== 'cash' && 'Гроші вже в касі — при оплаті наперед. '}
           Через годину після проведення клієнт отримає в Telegram запит на оцінку від 1 до 5.
         </p>
       </div>

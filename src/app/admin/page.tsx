@@ -11,6 +11,7 @@ import { PayrollTab } from '@/components/admin/PayrollTab';
 import { FinanceTab } from '@/components/admin/FinanceTab';
 import { InventoryTab } from '@/components/admin/InventoryTab';
 import { SalesTab } from '@/components/admin/SalesTab';
+import { LoyaltyTab } from '@/components/admin/LoyaltyTab';
 import { ReviewsTab } from '@/components/admin/ReviewsTab';
 import { BarbersTab } from '@/components/admin/BarbersTab';
 import { ScheduleTab } from '@/components/admin/ScheduleTab';
@@ -39,6 +40,7 @@ const PAGES: Record<string, { title: string; subtitle: string }> = {
   finance: { title: 'Каса', subtitle: 'Зміни, операції, інкасація та звіт' },
   inventory: { title: 'Склад', subtitle: 'Залишки, технологічні карти й рух товару' },
   sales: { title: 'Продажі', subtitle: 'Товар клієнтам: списання зі складу і гроші в касу' },
+  loyalty: { title: 'Лояльність', subtitle: 'Депозити, сертифікати, абонементи та знижки' },
   reviews: { title: 'Відгуки', subtitle: 'Оцінки клієнтів і рейтинг майстрів' },
   barbers: { title: 'Майстри', subtitle: 'Грейди, ставки та загальний графік' },
   schedule: { title: 'Табель', subtitle: 'Графік змін по днях — його читає форма запису' },
@@ -225,6 +227,7 @@ export default function AdminPage() {
       items: [
         { id: 'finance', label: 'Каса', icon: <IconWallet size={17} />, perm: 'finance.view' },
         { id: 'sales', label: 'Продажі', icon: <IconTag size={17} />, perm: 'inventory.view' },
+        { id: 'loyalty', label: 'Лояльність', icon: <IconStar size={17} />, perm: 'clients.view' },
         { id: 'payroll', label: 'Зарплата', icon: <IconCoins size={17} />, perm: 'payroll.view.all' },
         { id: 'reviews', label: 'Відгуки', icon: <IconStar size={17} />, perm: 'reviews.view.all' },
       ],
@@ -269,6 +272,7 @@ export default function AdminPage() {
     finance: <FinanceTab barbers={barbers} />,
     inventory: <InventoryTab services={services} />,
     sales: <SalesTab barbers={barbers} />,
+    loyalty: <LoyaltyTab services={services} />,
     reviews: <ReviewsTab />,
     barbers: <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />,
     schedule: <ScheduleTab />,

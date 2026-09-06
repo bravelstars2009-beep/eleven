@@ -6,6 +6,14 @@ import { REVENUE_SQL } from '@/lib/crm';
 import { calcPayout, parsePrice, toNumber, round2, formatUAH } from '@/lib/money';
 import { writeOffBooking, revertWriteOff, getRecipe, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, removeBookingIncome, defaultAccountId } from '@/lib/finance';
+import {
+  spendBalance,
+  refundBalance,
+  redeemCertificate,
+  refundCertificate,
+  useAbonement,
+  returnAbonementVisit,
+} from '@/lib/loyalty';
 import { notifyClient, escapeHtml } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
@@ -82,7 +90,7 @@ export async function PATCH(req: NextRequest) {
 
   try {
     await ensureSchema();
-    const { id, status, finalPrice, note, consumption, paymentAccountId } = await req.json();
+    const { id, status, finalPrice, note, consumption, paymentAccountId, payment } = await req.json();
 
     if (!id || !VALID_STATUSES.includes(status)) {
       return NextResponse.json({ error: 'Невірний статус' }, { status: 400 });
@@ -102,8 +110,20 @@ export async function PATCH(req: NextRequest) {
     if (booking.status === 'completed' && status !== 'completed') {
       await revertWriteOff(Number(id), admin.email);
       await removeBookingIncome(Number(id)).catch((e) => console.error('Cash revert failed:', e));
+
+      // Все, чим клієнт заплатив, повертається так само, як списувалось
+      await refundBalance(Number(id), admin.email).catch((e) => console.error('Balance refund failed:', e));
+      await refundCertificate(Number(id)).catch((e) => console.error('Certificate refund failed:', e));
+      if (booking.payment_method === 'abonement' && booking.payment_ref) {
+        await returnAbonementVisit(Number(booking.payment_ref)).catch((e) =>
+          console.error('Abonement refund failed:', e)
+        );
+      }
+
       await pool.query(
-        `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL, payment_account_id = NULL WHERE id = $1`,
+        `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL,
+                             payment_account_id = NULL, payment_method = NULL, payment_ref = NULL, discount = 0
+         WHERE id = $1`,
         [id]
       );
     }
@@ -118,9 +138,46 @@ export async function PATCH(req: NextRequest) {
       const writeOff = await writeOffBooking(Number(id), consumption, admin.email);
       const materialCost = writeOff.skipped ? toNumber(booking.material_cost) : writeOff.materialCost;
 
+      /**
+       * Чим заплатили. Абонемент, сертифікат і депозит уже принесли гроші в касу
+       * тоді, коли їх купували, — тому тут вони лише зменшують суму до оплати
+       * готівкою. Інакше та сама гривня потрапила б у виручку двічі.
+       */
+      const method: string = payment?.method || 'cash';
+      let paid = revenue;
+      let cashPart = revenue;
+      let paymentRef: number | null = null;
+
+      try {
+        if (method === 'abonement' && payment?.abonementId) {
+          paid = await useAbonement(Number(payment.abonementId), Number(id));
+          paymentRef = Number(payment.abonementId);
+          cashPart = 0;
+        } else if (method === 'certificate' && payment?.certificateCode) {
+          const used = await redeemCertificate({
+            code: String(payment.certificateCode),
+            amount: revenue,
+            bookingId: Number(id),
+            author: admin.email,
+          });
+          cashPart = round2(revenue - used);
+        } else if (method === 'balance') {
+          await spendBalance({
+            email: booking.customeremail,
+            amount: revenue,
+            bookingId: Number(id),
+            note: booking.servicename || 'Візит',
+            author: admin.email,
+          });
+          cashPart = 0;
+        }
+      } catch (err: any) {
+        return NextResponse.json({ error: err?.message || 'Не вдалося провести оплату' }, { status: 400 });
+      }
+
       const rate = toNumber(booking.commission_rate, 35);
       const payout = calcPayout({
-        revenue,
+        revenue: paid,
         materialCost,
         rate,
         deductMaterials: booking.deduct_materials !== false,
@@ -128,21 +185,23 @@ export async function PATCH(req: NextRequest) {
 
       // Оплата в касу: обраний рахунок або той, що за замовчуванням
       const accountId = paymentAccountId ? Number(paymentAccountId) : await defaultAccountId();
+      const discount = Math.max(0, round2(parsePrice(booking.serviceprice) - revenue));
 
       await pool.query(
         `UPDATE bookings
          SET status = 'completed', final_price = $1, material_cost = $2,
              payout_amount = $3, payout_rate = $4, completed_at = CURRENT_TIMESTAMP,
-             admin_note = COALESCE($5, admin_note), payment_account_id = $6
-         WHERE id = $7`,
-        [payout.revenue, materialCost, payout.payout, rate, note ?? null, accountId, id]
+             admin_note = COALESCE($5, admin_note), payment_account_id = $6,
+             payment_method = $7, payment_ref = $8, discount = $9
+         WHERE id = $10`,
+        [payout.revenue, materialCost, payout.payout, rate, note ?? null, accountId, method, paymentRef, discount, id]
       );
 
-      if (accountId && payout.revenue > 0) {
+      if (accountId && cashPart > 0) {
         await recordTransaction({
           accountId,
           direction: 'income',
-          amount: payout.revenue,
+          amount: cashPart,
           categoryKey: 'service',
           bookingId: Number(id),
           barberId: booking.barberid,
@@ -153,7 +212,7 @@ export async function PATCH(req: NextRequest) {
 
       await alertLowStock();
 
-      response = { success: true, status, payout, writtenOff: writeOff.lines, accountId };
+      response = { success: true, status, payout, writtenOff: writeOff.lines, accountId, method, cashPart };
     } else {
       await pool.query(`UPDATE bookings SET status = $1, admin_note = COALESCE($2, admin_note) WHERE id = $3`, [
         status,
