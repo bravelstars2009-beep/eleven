@@ -37,13 +37,12 @@ export function Gallery() {
           <div style={{
             display: "inline-flex",
             alignItems: "center",
-            background: "rgba(255, 255, 255, 0.04)",
-            border: "1px solid rgba(229, 193, 88, 0.3)",
+            background: "var(--surface-2)",
+            border: "1px solid var(--line)",
             borderRadius: "50px",
             padding: "6px",
             gap: "6px",
-            boxShadow: "0 8px 32px rgba(0, 0, 0, 0.4)",
-            backdropFilter: "blur(16px)",
+            boxShadow: "0 6px 20px rgba(0, 0, 0, 0.10)",
             maxWidth: "100%",
             overflowX: "auto"
           }}>
@@ -73,8 +72,8 @@ export function Gallery() {
                   }}
                   onMouseEnter={(e) => {
                     if (!isActive) {
-                      e.currentTarget.style.color = "#FFF8ED";
-                      e.currentTarget.style.background = "rgba(255, 255, 255, 0.06)";
+                      e.currentTarget.style.color = "var(--ink)";
+                      e.currentTarget.style.background = "var(--surface-3)";
                     }
                   }}
                   onMouseLeave={(e) => {

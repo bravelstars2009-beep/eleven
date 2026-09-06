@@ -1,6 +1,6 @@
 "use client";
 import { useCallback, useEffect, useState } from 'react';
-import { IconRefresh, IconAlert, IconDownload } from '@/components/Icons';
+import { IconRefresh, IconAlert, IconDownload, IconPlus, IconTrash, IconClose } from '@/components/Icons';
 
 function money(n: number) {
   return `${Number(n || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн`;
@@ -9,10 +9,26 @@ function money(n: number) {
 function monthRange() {
   const now = new Date();
   const pad = (n: number) => String(n).padStart(2, '0');
-  const first = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`;
   const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  return { from: first, to: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(lastDay)}` };
+  return {
+    from: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-01`,
+    to: `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(lastDay)}`,
+  };
 }
+
+const KINDS: { id: string; label: string; hint: string }[] = [
+  { id: 'bonus', label: 'Премія', hint: 'Додається до нарахованого' },
+  { id: 'fine', label: 'Штраф', hint: 'Віднімається від нарахованого' },
+  { id: 'advance', label: 'Аванс', hint: 'Гроші вже видані — зменшує залишок' },
+  { id: 'payout', label: 'Виплата', hint: 'Остаточний розрахунок за період' },
+];
+
+const KIND_LABEL: Record<string, { text: string; cls: string }> = {
+  bonus: { text: 'Премія', cls: 'ok' },
+  fine: { text: 'Штраф', cls: 'danger' },
+  advance: { text: 'Аванс', cls: 'warn' },
+  payout: { text: 'Виплата', cls: 'info' },
+};
 
 export function PayrollTab({ barbers }: { barbers: any[] }) {
   const range = monthRange();
@@ -22,6 +38,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [showDetails, setShowDetails] = useState(false);
+  const [entryFor, setEntryFor] = useState<any | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -37,35 +54,54 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
     load();
   }, [load]);
 
+  const removeEntry = async (id: number) => {
+    if (!confirm('Видалити операцію?')) return;
+    await fetch(`/api/admin/payroll?id=${id}`, { method: 'DELETE' });
+    load();
+  };
+
   const exportCsv = () => {
-    if (!data?.entries?.length) return;
-    const header = ['Дата', 'Час', 'Клієнт', 'Послуга', 'Майстер', 'Чек', 'Матеріали', 'База', 'Ставка %', 'До виплати'];
-    const rows = data.entries.map((e: any) => [
-      e.date,
-      e.timeSlot,
-      e.customerName,
-      e.serviceName,
-      e.barberName,
-      e.revenue,
-      e.materialCost,
-      e.base,
-      e.rate,
-      e.payout,
+    if (!data?.barbers?.length) return;
+    const header = ['Майстер', 'Грейд', 'Оклад за період', 'Відсоток з візитів', 'Премії', 'Штрафи', 'Нараховано', 'Видано', 'До видачі'];
+    const rows = data.barbers.map((b: any) => [
+      b.barberName, b.gradeLabel, b.fixedSalary, b.commission, b.bonuses, b.fines, b.accrued, b.paidOut, b.toPay,
     ]);
-    const csv = [header, ...rows].map((r) => r.map((c: any) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
-    const blob = new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
+    const csv = [header, ...rows]
+      .map((r) => r.map((c: any) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';'))
+      .join('\n');
+    const url = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = `payroll_${from}_${to}.csv`;
+    a.download = `zarplata_${from}_${to}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
 
-  const totals = data?.totals || { visits: 0, revenue: 0, materialCost: 0, payout: 0, salon: 0 };
+  const totals = data?.totals || {
+    visits: 0, revenue: 0, materialCost: 0, fixedSalary: 0,
+    commission: 0, bonuses: 0, fines: 0, accrued: 0, paidOut: 0, toPay: 0, salon: 0,
+  };
 
   return (
     <div>
+      <div className="card" style={{ marginBottom: 20 }}>
+        <div className="card-title">Як рахується зарплата</div>
+        <p className="card-hint">
+          Нічого вводити вручну щомісяця не треба — сума збирається сама з проведених візитів.
+          Оклад і відсоток задаються один раз у вкладці «Майстри», а тут лишається тільки додати
+          премію, штраф чи аванс, якщо вони були.
+        </p>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
+          <span className="chip">Оклад за період</span>
+          <span className="chip">+ відсоток з візитів</span>
+          <span className="chip">+ премії</span>
+          <span className="chip">− штрафи</span>
+          <span className="chip accent">= нараховано</span>
+          <span className="chip">− аванси та виплати</span>
+          <span className="chip accent">= до видачі</span>
+        </div>
+      </div>
+
       <div className="toolbar">
         <div className="form-field">
           <label>Період з</label>
@@ -80,9 +116,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
           <select className="field" value={barberId} onChange={(e) => setBarberId(e.target.value)}>
             <option value="all">Усі майстри</option>
             {barbers.map((b) => (
-              <option key={b.id} value={b.id}>
-                {b.name}
-              </option>
+              <option key={b.id} value={b.id}>{b.name}</option>
             ))}
           </select>
         </div>
@@ -96,6 +130,15 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
             <IconDownload size={14} /> CSV
           </span>
         </button>
+        <button
+          className="mini-btn active"
+          onClick={() => setEntryFor({ barberId: barbers[0]?.id ?? '', kind: 'bonus', amount: '', note: '', date: to })}
+          style={{ alignSelf: 'flex-end', height: 40 }}
+        >
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <IconPlus size={14} /> Премія / штраф / аванс
+          </span>
+        </button>
       </div>
 
       {data?.pendingClosure > 0 && (
@@ -104,8 +147,8 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
             <IconAlert size={16} /> {data.pendingClosure} візит(ів) не закрито
           </div>
           <p className="card-hint">
-            Зарплата рахується лише за візитами зі статусом «Виконано». Проведіть минулі записи в журналі — і сума
-            оновиться автоматично.
+            Відсоток нараховується лише за візитами зі статусом «Виконано». Проведіть минулі записи
+            в журналі кнопкою «Провести» — суми оновляться самі.
           </p>
         </div>
       )}
@@ -117,66 +160,142 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
           <div className="stat-note">{totals.visits} виконаних візитів</div>
         </div>
         <div className="stat">
-          <div className="stat-label">Витратні матеріали</div>
-          <div className="stat-value">{money(totals.materialCost)}</div>
-          <div className="stat-note">списано за техкартами</div>
+          <div className="stat-label">Нараховано майстрам</div>
+          <div className="stat-value accent">{money(totals.accrued)}</div>
+          <div className="stat-note">
+            оклад {money(totals.fixedSalary)} + відсоток {money(totals.commission)}
+          </div>
         </div>
         <div className="stat">
-          <div className="stat-label">До виплати майстрам</div>
-          <div className="stat-value accent">{money(totals.payout)}</div>
+          <div className="stat-label">До видачі</div>
+          <div className="stat-value ok">{money(totals.toPay)}</div>
+          <div className="stat-note">вже видано {money(totals.paidOut)}</div>
         </div>
         <div className="stat">
           <div className="stat-label">Лишається салону</div>
-          <div className="stat-value ok">{money(totals.salon)}</div>
-          <div className="stat-note">виручка − матеріали − виплати</div>
+          <div className={`stat-value ${totals.salon < 0 ? 'danger' : ''}`}>{money(totals.salon)}</div>
+          <div className="stat-note">виручка − матеріали − нараховано</div>
         </div>
       </div>
 
       {loading && !data ? (
         <div className="empty-state">Рахуємо…</div>
       ) : !data?.barbers?.length ? (
-        <div className="empty-state">За обраний період немає жодного виконаного візиту.</div>
+        <div className="empty-state">
+          За обраний період немає ні виконаних візитів, ні окладів, ні ручних операцій.
+          <br />
+          Проведіть візити в журналі або задайте оклад у вкладці «Майстри».
+        </div>
       ) : (
         <>
           <div className="table-wrap" style={{ marginBottom: 20 }}>
-            <table className="data">
+            <table className="data" style={{ minWidth: 1080 }}>
               <thead>
                 <tr>
                   <th>Майстер</th>
-                  <th>Грейд</th>
-                  <th>Ставка</th>
                   <th>Візити</th>
-                  <th>Виручка</th>
-                  <th>Матеріали</th>
-                  <th>До виплати</th>
-                  <th>Салону</th>
+                  <th>Оклад</th>
+                  <th>Відсоток</th>
+                  <th>Премії</th>
+                  <th>Штрафи</th>
+                  <th>Нараховано</th>
+                  <th>Видано</th>
+                  <th>До видачі</th>
+                  <th />
                 </tr>
               </thead>
               <tbody>
                 {data.barbers.map((b: any) => (
                   <tr key={b.barberId}>
-                    <td style={{ fontWeight: 600 }}>{b.barberName}</td>
                     <td>
-                      <span className="badge accent">{b.gradeLabel}</span>
-                    </td>
-                    <td className="num">
-                      {b.rate}%
+                      <div style={{ fontWeight: 600 }}>{b.barberName}</div>
                       <div className="cell-sub">
-                        {b.deductMaterials ? 'після вирахування матеріалів' : 'від повного чека'}
+                        {b.gradeLabel} · {b.rate}%
+                        {b.deductMaterials ? ' після матеріалів' : ' від повного чека'}
                       </div>
                     </td>
                     <td className="num">{b.visits}</td>
-                    <td className="num">{money(b.revenue)}</td>
-                    <td className="num">{money(b.materialCost)}</td>
-                    <td className="num" style={{ fontWeight: 700, color: 'var(--accent-strong)' }}>
-                      {money(b.payout)}
+                    <td className="num">
+                      {b.fixedSalary ? money(b.fixedSalary) : '—'}
+                      {b.fixedSalaryMonthly > 0 && (
+                        <div className="cell-sub">{money(b.fixedSalaryMonthly)} / міс</div>
+                      )}
                     </td>
-                    <td className="num">{money(b.salon)}</td>
+                    <td className="num">{money(b.commission)}</td>
+                    <td className="num" style={{ color: b.bonuses ? 'var(--ok)' : undefined }}>
+                      {b.bonuses ? `+ ${money(b.bonuses)}` : '—'}
+                    </td>
+                    <td className="num" style={{ color: b.fines ? 'var(--danger)' : undefined }}>
+                      {b.fines ? `− ${money(b.fines)}` : '—'}
+                    </td>
+                    <td className="num" style={{ fontWeight: 700 }}>{money(b.accrued)}</td>
+                    <td className="num">{b.paidOut ? money(b.paidOut) : '—'}</td>
+                    <td className="num" style={{ fontWeight: 700, color: 'var(--accent-strong)' }}>
+                      {money(b.toPay)}
+                    </td>
+                    <td>
+                      <button
+                        className="mini-btn ok"
+                        onClick={() =>
+                          setEntryFor({
+                            barberId: b.barberId,
+                            kind: 'payout',
+                            amount: String(b.toPay > 0 ? b.toPay : ''),
+                            note: `Розрахунок за ${from} — ${to}`,
+                            date: to,
+                          })
+                        }
+                      >
+                        Виплатити
+                      </button>
+                    </td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          {data.manualEntries?.length > 0 && (
+            <div className="card" style={{ marginBottom: 20 }}>
+              <div className="card-title">Премії, штрафи та виплати за період</div>
+              <div className="table-wrap" style={{ marginTop: 12 }}>
+                <table className="data" style={{ minWidth: 620 }}>
+                  <thead>
+                    <tr>
+                      <th>Дата</th>
+                      <th>Майстер</th>
+                      <th>Тип</th>
+                      <th>Сума</th>
+                      <th>Коментар</th>
+                      <th />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {data.manualEntries.map((e: any) => {
+                      const kind = KIND_LABEL[e.kind] || KIND_LABEL.bonus;
+                      const barber = barbers.find((b) => String(b.id) === String(e.barberId));
+                      return (
+                        <tr key={e.id}>
+                          <td className="num">{e.date}</td>
+                          <td>{barber?.name || `ID ${e.barberId}`}</td>
+                          <td>
+                            <span className={`badge ${kind.cls}`}>{kind.text}</span>
+                          </td>
+                          <td className="num">{money(e.amount)}</td>
+                          <td style={{ whiteSpace: 'normal' }}>{e.note || '—'}</td>
+                          <td>
+                            <button className="mini-btn danger" onClick={() => removeEntry(e.id)}>
+                              <IconTrash size={13} />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
 
           <button className="mini-btn" onClick={() => setShowDetails((v) => !v)}>
             {showDetails ? 'Сховати розшифровку' : `Показати розшифровку по візитах (${data.entries.length})`}
@@ -195,7 +314,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
                     <th>Матеріали</th>
                     <th>База</th>
                     <th>Ставка</th>
-                    <th>Виплата</th>
+                    <th>Відсоток</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -223,6 +342,142 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
           )}
         </>
       )}
+
+      {entryFor && (
+        <EntryModal
+          draft={entryFor}
+          barbers={barbers}
+          onClose={() => setEntryFor(null)}
+          onSaved={() => {
+            setEntryFor(null);
+            load();
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function EntryModal({
+  draft,
+  barbers,
+  onClose,
+  onSaved,
+}: {
+  draft: any;
+  barbers: any[];
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [form, setForm] = useState(draft);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+
+  const save = async () => {
+    setSaving(true);
+    setError('');
+    const res = await fetch('/api/admin/payroll', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(form),
+    });
+    setSaving(false);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      setError(data.error || 'Не вдалося зберегти');
+      return;
+    }
+    onSaved();
+  };
+
+  const kind = KINDS.find((k) => k.id === form.kind);
+
+  return (
+    <div className="modal-backdrop" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
+          <div>
+            <div className="modal-title">Операція по зарплаті</div>
+            <div className="modal-sub">Премія, штраф, аванс або остаточний розрахунок</div>
+          </div>
+          <button className="mini-btn" onClick={onClose}>
+            <IconClose size={14} />
+          </button>
+        </div>
+
+        {error && <div className="message error">{error}</div>}
+
+        <div className="form-field" style={{ marginBottom: 14 }}>
+          <label>Тип операції</label>
+          {KINDS.map((k) => (
+            <label className="option-row" key={k.id}>
+              <input
+                type="radio"
+                name="entryKind"
+                checked={form.kind === k.id}
+                onChange={() => setForm({ ...form, kind: k.id })}
+              />
+              <div>
+                <div className="option-title">{k.label}</div>
+                <div className="option-hint">{k.hint}</div>
+              </div>
+            </label>
+          ))}
+        </div>
+
+        <div className="form-row">
+          <div className="form-field">
+            <label>Майстер</label>
+            <select
+              className="field"
+              value={form.barberId}
+              onChange={(e) => setForm({ ...form, barberId: e.target.value })}
+            >
+              <option value="">Оберіть</option>
+              {barbers.map((b) => (
+                <option key={b.id} value={b.id}>{b.name}</option>
+              ))}
+            </select>
+          </div>
+          <div className="form-field">
+            <label>Дата</label>
+            <input
+              className="field"
+              type="date"
+              value={form.date}
+              onChange={(e) => setForm({ ...form, date: e.target.value })}
+            />
+          </div>
+          <div className="form-field">
+            <label>Сума, грн</label>
+            <input
+              className="field"
+              type="number"
+              step="1"
+              value={form.amount}
+              onChange={(e) => setForm({ ...form, amount: e.target.value })}
+            />
+          </div>
+        </div>
+
+        <div className="form-field" style={{ marginBottom: 18 }}>
+          <label>Коментар</label>
+          <input
+            className="field"
+            placeholder={kind?.id === 'fine' ? 'Напр.: запізнення на 40 хвилин' : 'Напр.: план перевиконано'}
+            value={form.note}
+            onChange={(e) => setForm({ ...form, note: e.target.value })}
+          />
+        </div>
+
+        <button
+          className="btn-primary"
+          onClick={save}
+          disabled={saving || !form.barberId || !form.date || !Number(form.amount)}
+        >
+          {saving ? 'Збереження…' : 'Зберегти операцію'}
+        </button>
+      </div>
     </div>
   );
 }

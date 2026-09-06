@@ -40,6 +40,21 @@
   --info: #6FA8D8;
   --info-bg: rgba(111, 168, 216, 0.14);
 
+  /* ── Світла панель (секція запису, команда, галерея) ──
+     Виділена в окремий набір, бо всередині .light-section
+     основні токени перевизначаються саме на ці значення. */
+  --panel-surface: #FFFFFF;
+  --panel-surface-2: #F6F5F2;
+  --panel-surface-3: #EDEBE5;
+  --panel-surface-hover: #E3E0D8;
+  --panel-ink: #101012;
+  --panel-ink-soft: #55534E;
+  --panel-ink-faint: #837F78;
+  --panel-accent: #8A6C1A;
+  --panel-accent-strong: #6E5512;
+  --panel-accent-dim: rgba(138, 108, 26, 0.10);
+  --panel-accent-line: rgba(138, 108, 26, 0.32);
+
   /* ── Фон сторінки ── */
   --page-gradient:
     radial-gradient(1200px 620px at 50% -8%, rgba(212, 175, 87, 0.10), transparent 62%),
@@ -88,6 +103,15 @@
   --accent-line: rgba(229, 193, 88, 0.3);
   --line: rgba(229, 193, 88, 0.14);
   --line-strong: rgba(229, 193, 88, 0.3);
+  /* Тепла тема — панель кольору слонової кістки, текст лишається чорним */
+  --panel-surface: #FCF8F0;
+  --panel-surface-2: #F5EFE2;
+  --panel-surface-3: #EBE3D2;
+  --panel-surface-hover: #E0D6C1;
+  --panel-accent: #7E6011;
+  --panel-accent-strong: #644B08;
+  --panel-accent-dim: rgba(126, 96, 17, 0.10);
+  --panel-accent-line: rgba(126, 96, 17, 0.32);
   --page-gradient:
     radial-gradient(1100px 600px at 50% -6%, rgba(229, 193, 88, 0.14), transparent 60%),
     radial-gradient(800px 460px at 0% 90%, rgba(198, 156, 78, 0.07), transparent 60%),
@@ -110,6 +134,15 @@
   --accent-line: rgba(217, 164, 65, 0.3);
   --line: rgba(255, 255, 255, 0.1);
   --line-strong: rgba(255, 255, 255, 0.2);
+  /* Тема «дерево» — тепло-сірий папір, текст чорний */
+  --panel-surface: #FAF7F2;
+  --panel-surface-2: #F2EDE5;
+  --panel-surface-3: #E7E0D5;
+  --panel-surface-hover: #DBD2C4;
+  --panel-accent: #8A5F14;
+  --panel-accent-strong: #6D4A0C;
+  --panel-accent-dim: rgba(138, 95, 20, 0.10);
+  --panel-accent-line: rgba(138, 95, 20, 0.32);
   --page-image: url('/images/dark-wood-bg.jpg');
   --page-gradient: linear-gradient(180deg, rgba(10, 7, 5, 0.72) 0%, rgba(10, 7, 5, 0.86) 100%);
 }
@@ -502,9 +535,11 @@ a {
   padding: 17px 28px;
   width: 100%;
   border-radius: var(--radius-sm);
-  background: var(--ink);
-  color: #101014;
-  border: none;
+  /* Фіксовані кольори: кнопка Google має виглядати однаково
+     і на темній сторінці, і на світлій панелі */
+  background: #FFFFFF;
+  color: #1F1F1F;
+  border: 1px solid rgba(0, 0, 0, 0.16);
   font-family: var(--font-sans);
   font-weight: 700;
   font-size: 12px;
@@ -516,7 +551,8 @@ a {
 
 .btn-google:hover {
   transform: translateY(-2px);
-  box-shadow: var(--shadow-2);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.18);
+  background: #F7F7F7;
 }
 
 .input-group {
@@ -605,7 +641,8 @@ input[type='radio'] {
   position: relative;
   z-index: 2;
   margin-bottom: -1px;
-  color: var(--surface-1);
+  /* Той самий колір, що й у світлої панелі нижче — шов непомітний */
+  color: var(--panel-surface);
 }
 
 .wave-container svg {
@@ -641,14 +678,45 @@ input[type='radio'] {
    ПАНЕЛЬНА СЕКЦІЯ (колишня .light-section)
    ═══════════════════════════════════════════ */
 
+/*
+   Світлий острів на темній сторінці.
+   Тут перевизначені ТІ САМІ токени, якими користуються всі компоненти,
+   тому картки, чипи, слоти й кнопки всередині перевертаються самі —
+   без окремих правил і без ризику «світле на світлому».
+*/
 .light-section {
-  background: var(--surface-1);
-  color: var(--ink);
+  --surface-1: var(--panel-surface);
+  --surface-2: var(--panel-surface-2);
+  --surface-3: var(--panel-surface-3);
+  --surface-hover: var(--panel-surface-hover);
+
+  --ink: var(--panel-ink);
+  --ink-soft: var(--panel-ink-soft);
+  --ink-faint: var(--panel-ink-faint);
+  --on-accent: #FFFFFF;
+
+  --accent: var(--panel-accent);
+  --accent-strong: var(--panel-accent-strong);
+  --accent-dim: var(--panel-accent-dim);
+  --accent-line: var(--panel-accent-line);
+
+  --line: rgba(0, 0, 0, 0.11);
+  --line-strong: rgba(0, 0, 0, 0.22);
+
+  --ok: #1B7A44;
+  --ok-bg: rgba(27, 122, 68, 0.10);
+  --warn: #8A6100;
+  --warn-bg: rgba(138, 97, 0, 0.10);
+  --danger: #B02F22;
+  --danger-bg: rgba(176, 47, 34, 0.09);
+  --info: #1F5E8C;
+  --info-bg: rgba(31, 94, 140, 0.09);
+
+  background: var(--panel-surface);
+  color: var(--panel-ink);
   position: relative;
   z-index: 2;
   padding: 84px 0 120px;
-  border-top: 1px solid var(--line);
-  border-bottom: 1px solid var(--line);
 }
 
 .light-section h2 {

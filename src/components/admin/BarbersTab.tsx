@@ -156,6 +156,17 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                     />
                   </div>
                   <div className="form-field">
+                    <label>Оклад за місяць, грн</label>
+                    <input
+                      className="field"
+                      type="number"
+                      step="100"
+                      placeholder="0 — тільки відсоток"
+                      value={b.fixed_salary ?? 0}
+                      onChange={(e) => patch(index, { fixed_salary: e.target.value })}
+                    />
+                  </div>
+                  <div className="form-field">
                     <label>Telegram ID для сповіщень</label>
                     <input
                       className="field"
@@ -165,6 +176,11 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                     />
                   </div>
                 </div>
+
+                <p className="card-hint" style={{ marginBottom: 14 }}>
+                  Оклад нараховується за календарний місяць. За коротший період у звіті береться
+                  пропорційна частка: {Math.round(Number(b.fixed_salary ?? 0) / 2)} грн за півмісяця.
+                </p>
 
                 <label className="option-row" style={{ marginBottom: 16 }}>
                   <input

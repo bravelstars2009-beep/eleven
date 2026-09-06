@@ -17,11 +17,26 @@ const DDL = `
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS stock_written_off BOOLEAN DEFAULT false;
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS admin_note TEXT;
 
-  /* ─── Майстри: грейди та ставка ─── */
+  /* ─── Майстри: грейди, ставка, оклад ─── */
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS grade TEXT DEFAULT 'junior';
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS commission_rate NUMERIC(5,2) DEFAULT 35;
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS deduct_materials BOOLEAN DEFAULT true;
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_id TEXT;
+  /* Фіксований оклад за календарний місяць; за неповний період рахується пропорційно */
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS fixed_salary NUMERIC(10,2) DEFAULT 0;
+
+  /* ─── Зарплата: премії, штрафи, аванси та виплати ─── */
+  CREATE TABLE IF NOT EXISTS payroll_entries (
+    id SERIAL PRIMARY KEY,
+    barber_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    amount NUMERIC(10,2) NOT NULL,
+    note TEXT,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_payroll_entries ON payroll_entries (barber_id, date);
 
   /* ─── CRM: картка клієнта ─── */
   CREATE TABLE IF NOT EXISTS clients (
