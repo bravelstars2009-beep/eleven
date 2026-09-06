@@ -106,6 +106,25 @@ export const IconSettings = (p: IconProps) => (
   </Base>
 );
 
+export const IconGrid = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="3" y="3" width="7.5" height="7.5" rx="1.6" />
+    <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.6" />
+    <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.6" />
+    <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.6" />
+  </Base>
+);
+
+export const IconCoins = (p: IconProps) => (
+  <Base {...p}>
+    <ellipse cx="9" cy="6.5" rx="6" ry="2.8" />
+    <path d="M3 6.5v4c0 1.55 2.69 2.8 6 2.8s6-1.25 6-2.8v-4" />
+    <path d="M3 10.5v4c0 1.55 2.69 2.8 6 2.8 1.02 0 1.98-.12 2.82-.33" />
+    <ellipse cx="16" cy="16.5" rx="5" ry="2.5" />
+    <path d="M11 16.5v3c0 1.38 2.24 2.5 5 2.5s5-1.12 5-2.5v-3" />
+  </Base>
+);
+
 export const IconChart = (p: IconProps) => (
   <Base {...p}>
     <path d="M3 3v17a1 1 0 0 0 1 1h17" />

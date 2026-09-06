@@ -56,9 +56,12 @@ export default async function RootLayout({
         <div className="fixed-bg"></div>
         <div className="fixed-overlay"></div>
         <Providers>
-          <Header />
-          <InstallPWA />
+          <SiteOnly>
+            <Header />
+            <InstallPWA />
+          </SiteOnly>
           {children}
+          <SiteOnly>
           <footer className="footer">
             <div className="container">
               <div className="footer-grid">
@@ -89,6 +92,7 @@ export default async function RootLayout({
               </div>
             </div>
           </footer>
+          </SiteOnly>
         </Providers>
       </body>
     </html>
