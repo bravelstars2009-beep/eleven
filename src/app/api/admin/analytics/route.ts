@@ -5,6 +5,7 @@ import { requirePerm } from '@/lib/auth';
 import { REVENUE_SQL } from '@/lib/crm';
 import { round2, toNumber } from '@/lib/money';
 import { salonNow } from '@/lib/clock';
+import { resolveBranch } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,8 @@ function delta(now: number, before: number): number | null {
 }
 
 export async function GET(req: NextRequest) {
-  if (!(await requirePerm('finance.view'))) {
+  const staff = await requirePerm('finance.view');
+  if (!staff) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -36,6 +38,13 @@ export async function GET(req: NextRequest) {
     const to = searchParams.get('to') || today;
     const prev = previousRange(from, to);
 
+    /* Фільтр філії. resolveBranch повертає або ціле число, або null, тож
+       підставляти його в текст запиту безпечно — так не доводиться
+       перенумеровувати $N у дванадцяти різних запитах нижче. */
+    const branchId = resolveBranch(searchParams.get('branchId'), staff.branchId);
+    const bf = branchId ? ` AND b.branch_id = ${branchId}` : '';
+    const nf = branchId ? ` AND branch_id = ${branchId}` : '';
+
     /* ─── Основні цифри за період і за попередній ─── */
     const kpiSql = `
       SELECT
@@ -45,7 +54,7 @@ export async function GET(req: NextRequest) {
         COUNT(*) AS total,
         COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE status = 'completed'), 0) AS revenue,
         COUNT(DISTINCT LOWER(customerEmail)) FILTER (WHERE status = 'completed') AS clients
-      FROM bookings b WHERE date >= $1 AND date <= $2`;
+      FROM bookings b WHERE date >= $1 AND date <= $2${bf}`;
 
     const [cur, before] = await Promise.all([
       pool.query(kpiSql, [from, to]),
@@ -64,7 +73,7 @@ export async function GET(req: NextRequest) {
       `SELECT date,
               COUNT(*) FILTER (WHERE status = 'completed') AS visits,
               COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE status = 'completed'), 0) AS revenue
-       FROM bookings b WHERE date >= $1 AND date <= $2
+       FROM bookings b WHERE date >= $1 AND date <= $2${bf}
        GROUP BY date ORDER BY date ASC`,
       [from, to]
     );
@@ -77,7 +86,7 @@ export async function GET(req: NextRequest) {
               COUNT(*) AS n,
               COALESCE(SUM(${REVENUE_SQL}), 0) AS revenue
        FROM bookings b
-       WHERE status = 'completed' AND date >= $1 AND date <= $2
+       WHERE status = 'completed' AND date >= $1 AND date <= $2${bf}
        GROUP BY serviceName ORDER BY revenue DESC`,
       [from, to]
     );
@@ -108,7 +117,7 @@ export async function GET(req: NextRequest) {
               COALESCE(SUM(b.duration) FILTER (WHERE b.status = 'completed'), 0) AS minutes,
               COUNT(DISTINCT LOWER(b.customerEmail)) FILTER (WHERE b.status = 'completed') AS clients
        FROM bookings b LEFT JOIN barbers br ON br.id::text = b.barberId
-       WHERE b.date >= $1 AND b.date <= $2
+       WHERE b.date >= $1 AND b.date <= $2${bf}
        GROUP BY b.barberId, br.name
        ORDER BY revenue DESC`,
       [from, to]
@@ -119,7 +128,7 @@ export async function GET(req: NextRequest) {
     const { rows: newRows } = await pool.query(
       `WITH first_visit AS (
          SELECT LOWER(customerEmail) AS email, MIN(date) AS first_date
-         FROM bookings WHERE status = 'completed' GROUP BY LOWER(customerEmail)
+         FROM bookings WHERE status = 'completed'${nf} GROUP BY LOWER(customerEmail)
        )
        SELECT COUNT(*) AS n FROM first_visit WHERE first_date >= $1 AND first_date <= $2`,
       [from, to]
@@ -134,11 +143,11 @@ export async function GET(req: NextRequest) {
          COUNT(DISTINCT prev.email) FILTER (WHERE now_period.email IS NOT NULL) AS came_back
        FROM (
          SELECT DISTINCT LOWER(customerEmail) AS email FROM bookings
-         WHERE status = 'completed' AND date >= $1 AND date <= $2
+         WHERE status = 'completed' AND date >= $1 AND date <= $2${nf}
        ) prev
        LEFT JOIN (
          SELECT DISTINCT LOWER(customerEmail) AS email FROM bookings
-         WHERE status = 'completed' AND date >= $3 AND date <= $4
+         WHERE status = 'completed' AND date >= $3 AND date <= $4${nf}
        ) now_period ON now_period.email = prev.email`,
       [prev.from, prev.to, from, to]
     );
@@ -149,7 +158,7 @@ export async function GET(req: NextRequest) {
     const { rows: hourRows } = await pool.query(
       `SELECT substring(timeSlot from 1 for 2) AS hour, COUNT(*) AS n
        FROM bookings
-       WHERE status = 'completed' AND date >= $1 AND date <= $2
+       WHERE status = 'completed' AND date >= $1 AND date <= $2${nf}
        GROUP BY 1 ORDER BY 1`,
       [from, to]
     );
@@ -160,7 +169,7 @@ export async function GET(req: NextRequest) {
               COUNT(*) AS n,
               COALESCE(SUM(${REVENUE_SQL}), 0) AS revenue
        FROM bookings b
-       WHERE status = 'completed' AND date >= $1 AND date <= $2
+       WHERE status = 'completed' AND date >= $1 AND date <= $2${nf}
        GROUP BY 1 ORDER BY 1`,
       [from, to]
     );
@@ -168,7 +177,7 @@ export async function GET(req: NextRequest) {
     /* ─── Товар і лояльність за той самий період ─── */
     const { rows: goodsRows } = await pool.query(
       `SELECT COALESCE(SUM(total), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost, COUNT(*) AS n
-       FROM product_sales WHERE date >= $1 AND date <= $2`,
+       FROM product_sales WHERE date >= $1 AND date <= $2${nf}`,
       [from, to]
     );
 
@@ -177,7 +186,7 @@ export async function GET(req: NextRequest) {
       `SELECT COALESCE(source, 'site') AS source,
               COUNT(*) AS n,
               COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE status = 'completed'), 0) AS revenue
-       FROM bookings b WHERE date >= $1 AND date <= $2
+       FROM bookings b WHERE date >= $1 AND date <= $2${bf}
        GROUP BY 1 ORDER BY n DESC`,
       [from, to]
     );
@@ -196,7 +205,7 @@ export async function GET(req: NextRequest) {
               COUNT(*) AS visits,
               COALESCE(SUM(${REVENUE_SQL}), 0) AS ltv
        FROM bookings b
-       WHERE b.status = 'completed'
+       WHERE b.status = 'completed'${bf}
        GROUP BY LOWER(b.customerEmail)
        HAVING MAX(b.date) < to_char(CURRENT_DATE - INTERVAL '45 days', 'YYYY-MM-DD')
           AND COUNT(*) >= 2

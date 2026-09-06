@@ -20,19 +20,25 @@ const STATUS: Record<string, { text: string; cls: string }> = {
  * Огляд дня. Головне питання, на яке має відповісти екран за дві секунди:
  * «що сьогодні відбувається і де від мене чекають дії».
  */
-export function DashboardTab({ onNavigate }: { onNavigate: (tab: string) => void }) {
+export function DashboardTab({
+  onNavigate,
+  branch = 'all',
+}: {
+  onNavigate: (tab: string) => void;
+  branch?: string;
+}) {
   const [data, setData] = useState<any>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/dashboard');
+      const res = await fetch(`/api/admin/dashboard?branchId=${branch}`);
       if (res.ok) setData(await res.json());
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [branch]);
 
   useEffect(() => {
     load();

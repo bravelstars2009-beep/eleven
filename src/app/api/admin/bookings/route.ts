@@ -6,6 +6,7 @@ import { REVENUE_SQL } from '@/lib/crm';
 import { calcPayout, parsePrice, toNumber, round2, formatUAH } from '@/lib/money';
 import { writeOffBooking, revertWriteOff, getRecipe, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, removeBookingIncome, defaultAccountId } from '@/lib/finance';
+import { resolveBranch, branchClause, branchOfBarber } from '@/lib/branches';
 import {
   spendBalance,
   refundBalance,
@@ -21,7 +22,8 @@ export const dynamic = 'force-dynamic';
 const VALID_STATUSES = ['active', 'completed', 'no_show', 'cancelled'];
 
 export async function GET(req: NextRequest) {
-  if (!(await requirePerm('bookings.view.all'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const admin = await requirePerm('bookings.view.all');
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -39,6 +41,12 @@ export async function GET(req: NextRequest) {
     if (status && status !== 'all') {
       params.push(status);
       conditions.push(`b.status = $${params.length}`);
+    }
+
+    const branchId = resolveBranch(searchParams.get('branchId'), admin.branchId);
+    if (branchId) {
+      params.push(branchId);
+      conditions.push(`b.branch_id = $${params.length}`);
     }
 
     const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
@@ -71,9 +79,12 @@ export async function GET(req: NextRequest) {
     }));
 
     // Скільки минулих візитів досі не закрито — їх треба провести, щоб порахувалась зарплата
+    const pendingParams: any[] = [];
     const { rows: pending } = await pool.query(
       `SELECT COUNT(*) AS n FROM bookings
-       WHERE status = 'active' AND date < to_char(CURRENT_DATE, 'YYYY-MM-DD')`
+       WHERE status = 'active' AND date < to_char(CURRENT_DATE, 'YYYY-MM-DD')` +
+        branchClause('branch_id', branchId, pendingParams),
+      pendingParams
     );
 
     return NextResponse.json({ bookings, pendingClosure: Number(pending[0]?.n) || 0 });

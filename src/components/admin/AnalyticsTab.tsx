@@ -33,7 +33,7 @@ const ABC_HINT: Record<string, string> = {
   C: 'Майже не приносить — можна прибрати з прайсу',
 };
 
-export function AnalyticsTab() {
+export function AnalyticsTab({ branch = 'all' }: { branch?: string }) {
   const range = monthRange();
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -43,12 +43,12 @@ export function AnalyticsTab() {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/analytics?from=${from}&to=${to}`);
+      const res = await fetch(`/api/admin/analytics?from=${from}&to=${to}&branchId=${branch}`);
       setData(await res.json());
     } finally {
       setLoading(false);
     }
-  }, [from, to]);
+  }, [from, to, branch]);
 
   useEffect(() => {
     load();

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { IconPlus, IconTrash, IconImage, IconTelegram } from '@/components/Icons';
 
 const WEEKDAYS = ['Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота', 'Неділя'];
@@ -18,6 +18,15 @@ for (let h = 10; h <= 23; h++) {
 
 export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; setBarbers: (b: any[]) => void; onSaved: () => void }) {
   const [savingId, setSavingId] = useState<number | string | null>(null);
+  // Вибір філії показуємо лише коли їх більше однієї
+  const [branches, setBranches] = useState<any[]>([]);
+
+  useEffect(() => {
+    fetch('/api/admin/branches')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setBranches(d?.branches || []))
+      .catch(() => {});
+  }, []);
 
   const patch = (index: number, changes: Record<string, any>) => {
     const next = [...barbers];
@@ -180,6 +189,23 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                       Окремо від ставки за послуги: скільки майстер отримує, продавши віск чи шампунь.
                     </span>
                   </div>
+                  {branches.length > 1 && (
+                    <div className="form-field">
+                      <label>Філія</label>
+                      <select
+                        className="field"
+                        value={b.branch_id ?? ''}
+                        onChange={(e) => patch(index, { branch_id: e.target.value })}
+                      >
+                        {branches.map((br) => (
+                          <option key={br.id} value={String(br.id)}>
+                            {br.name}
+                          </option>
+                        ))}
+                      </select>
+                      <span className="field-hint">Визначає, до якої точки належать візити майстра.</span>
+                    </div>
+                  )}
                   <div className="form-field">
                     <label>Telegram ID для сповіщень</label>
                     <input

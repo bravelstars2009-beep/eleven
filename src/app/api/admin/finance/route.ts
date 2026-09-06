@@ -12,11 +12,13 @@ import {
 } from '@/lib/finance';
 import { toNumber, round2 } from '@/lib/money';
 import { monthBounds } from '@/lib/payroll';
+import { resolveBranch } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (!(await requirePerm('finance.view'))) {
+  const staff = await requirePerm('finance.view');
+  if (!staff) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -27,14 +29,19 @@ export async function GET(req: NextRequest) {
     const from = searchParams.get('from') || bounds.from;
     const to = searchParams.get('to') || bounds.to;
     const accountFilter = searchParams.get('accountId');
+    const branchId = resolveBranch(searchParams.get('branchId'), staff.branchId);
 
-    const summary = await financeSummary(from, to);
+    const summary = await financeSummary(from, to, branchId);
 
     const params: any[] = [from, to];
     let accountClause = '';
     if (accountFilter && accountFilter !== 'all') {
       params.push(accountFilter);
       accountClause = ' AND t.account_id = $3';
+    }
+    // Каса належить філії, тож операції фільтруємо через рахунок
+    if (branchId) {
+      accountClause += ` AND a.branch_id = ${branchId}`;
     }
 
     const { rows: transactions } = await pool.query(

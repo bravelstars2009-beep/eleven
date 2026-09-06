@@ -20,10 +20,11 @@ import { ServicesTab } from '@/components/admin/ServicesTab';
 import { GalleryTab } from '@/components/admin/GalleryTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
 import { StaffTab } from '@/components/admin/StaffTab';
+import { BranchesTab } from '@/components/admin/BranchesTab';
 import {
   IconGrid, IconCoins, IconCalendar, IconUsers, IconWallet, IconBox, IconStar,
   IconScissors, IconTag, IconImage, IconSettings, IconClose, IconBell,
-  IconAlert, IconRefresh, IconChart,
+  IconAlert, IconRefresh, IconChart, IconMap,
 } from '@/components/Icons';
 
 const DEFAULT_SETTINGS = {
@@ -48,6 +49,7 @@ const PAGES: Record<string, { title: string; subtitle: string }> = {
   schedule: { title: 'Табель', subtitle: 'Графік змін по днях — його читає форма запису' },
   services: { title: 'Прайс', subtitle: 'Послуги, ціни й тривалість' },
   gallery: { title: 'Галерея', subtitle: 'Фото та відео на сайті' },
+  branches: { title: 'Філії', subtitle: 'Точки салону: майстри, каси й склад кожної' },
   staff: { title: 'Доступи', subtitle: 'Хто що бачить у панелі' },
   settings: { title: 'Налаштування', subtitle: 'Контакти, графік, сповіщення' },
 };
@@ -70,6 +72,14 @@ export default function AdminPage() {
   const [pendingClosure, setPendingClosure] = useState(0);
   const [savingSettings, setSavingSettings] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+
+  /** Обрана філія. 'all' — усі. Прив'язаний співробітник перемикача не бачить. */
+  const [branch, setBranch] = useState('all');
+  const [branchInfo, setBranchInfo] = useState<{ branches: any[]; multi: boolean; lockedTo: number | null }>({
+    branches: [],
+    multi: false,
+    lockedTo: null,
+  });
 
   const [soundEnabled, setSoundEnabled] = useState(true);
   const lastBookingId = useRef(0);
@@ -124,7 +134,7 @@ export default function AdminPage() {
   const loadBookings = useCallback(async () => {
     if (!allow('bookings.view.all')) return;
     try {
-      const res = await fetch('/api/admin/bookings');
+      const res = await fetch(`/api/admin/bookings?branchId=${branch}`);
       if (!res.ok) return;
       const data = await res.json();
       const list = data.bookings || [];
@@ -144,7 +154,7 @@ export default function AdminPage() {
     } catch {
       /* мережа може блимати */
     }
-  }, [soundEnabled, allow]);
+  }, [soundEnabled, allow, branch]);
 
   const loadCatalog = useCallback(() => {
     fetch('/api/admin/barbers').then((r) => r.json()).then((d) => setBarbers(d.barbers || [])).catch(() => {});
@@ -155,6 +165,15 @@ export default function AdminPage() {
   useEffect(() => {
     if (!me?.signedIn) return;
     fetch('/api/admin/settings').then((r) => r.json()).then((d) => setSettings({ ...DEFAULT_SETTINGS, ...d })).catch(() => {});
+    fetch('/api/admin/branches')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!d) return;
+        setBranchInfo({ branches: d.branches || [], multi: !!d.multi, lockedTo: d.lockedTo ?? null });
+        const saved = localStorage.getItem('admin_branch');
+        if (saved && (d.branches || []).some((b: any) => String(b.id) === saved)) setBranch(saved);
+      })
+      .catch(() => {});
     loadCatalog();
     loadBookings();
   }, [me, loadCatalog, loadBookings]);
@@ -248,6 +267,7 @@ export default function AdminPage() {
     {
       label: 'Система',
       items: [
+        { id: 'branches', label: 'Філії', icon: <IconMap size={17} />, perm: 'catalog.manage' },
         { id: 'staff', label: 'Доступи', icon: <IconUsers size={17} />, perm: 'staff.manage' },
         { id: 'settings', label: 'Налаштування', icon: <IconSettings size={17} />, perm: 'settings.manage' },
       ],
@@ -268,20 +288,21 @@ export default function AdminPage() {
   };
 
   const content: Record<string, ReactNode> = {
-    dashboard: <DashboardTab onNavigate={go} />,
+    dashboard: <DashboardTab onNavigate={go} branch={branch} />,
     bookings: <BookingsTab bookings={bookings} barbers={barbers} pendingClosure={pendingClosure} onRefresh={loadBookings} />,
     clients: <ClientsTab barbers={barbers} />,
-    payroll: <PayrollTab barbers={barbers} />,
-    finance: <FinanceTab barbers={barbers} />,
-    inventory: <InventoryTab services={services} />,
+    payroll: <PayrollTab barbers={barbers} branch={branch} />,
+    finance: <FinanceTab barbers={barbers} branch={branch} />,
+    inventory: <InventoryTab services={services} branch={branch} />,
     sales: <SalesTab barbers={barbers} />,
     loyalty: <LoyaltyTab services={services} />,
-    analytics: <AnalyticsTab />,
+    analytics: <AnalyticsTab branch={branch} />,
     reviews: <ReviewsTab />,
     barbers: <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />,
     schedule: <ScheduleTab />,
     services: <ServicesTab services={services} setServices={setServices} barbers={barbers} onSaved={loadCatalog} />,
     gallery: <GalleryTab gallery={gallery} onChanged={loadCatalog} />,
+    branches: <BranchesTab />,
     staff: <StaffTab barbers={barbers} />,
     settings: (
       <SettingsTab
@@ -328,6 +349,24 @@ export default function AdminPage() {
           </div>
 
           <div className="page-header-actions">
+            {branchInfo.multi && !branchInfo.lockedTo && (
+              <select
+                className="header-select"
+                value={branch}
+                onChange={(e) => {
+                  setBranch(e.target.value);
+                  localStorage.setItem('admin_branch', e.target.value);
+                }}
+                title="Філія"
+              >
+                <option value="all">Усі філії</option>
+                {branchInfo.branches.map((b: any) => (
+                  <option key={b.id} value={String(b.id)}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+            )}
             {allow('bookings.view.all') && (
               <>
                 <button

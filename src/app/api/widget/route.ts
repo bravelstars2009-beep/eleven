@@ -3,6 +3,7 @@ import pool from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { upsertClient } from '@/lib/crm';
 import { salonNow } from '@/lib/clock';
+import { branchOfBarber } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
@@ -144,8 +145,8 @@ export async function POST(req: NextRequest) {
     const { rows: created } = await pool.query(
       `INSERT INTO bookings
          (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status,
-          serviceId, serviceName, servicePrice, duration, endTime, source, guest_phone)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, 'widget', $12)
+          serviceId, serviceName, servicePrice, duration, endTime, source, guest_phone, branch_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, 'widget', $12, $13)
        RETURNING id`,
       [
         String(barberId),
@@ -160,6 +161,7 @@ export async function POST(req: NextRequest) {
         dur,
         endTime,
         normalized,
+        await branchOfBarber(barberId),
       ]
     );
 

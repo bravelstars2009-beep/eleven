@@ -5,11 +5,13 @@ import { requirePerm } from '@/lib/auth';
 import { computePayroll, monthBounds, ENTRY_KINDS } from '@/lib/payroll';
 import { toNumber, round2 } from '@/lib/money';
 import { recordTransaction, removePayrollExpense, defaultAccountId } from '@/lib/finance';
+import { resolveBranch } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (!(await requirePerm('payroll.view.all'))) {
+  const staff = await requirePerm('payroll.view.all');
+  if (!staff) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
@@ -22,6 +24,7 @@ export async function GET(req: NextRequest) {
       from: searchParams.get('from') || bounds.from,
       to: searchParams.get('to') || bounds.to,
       barberId: searchParams.get('barberId'),
+      branchId: resolveBranch(searchParams.get('branchId'), staff.branchId),
     });
 
     const { rows: recurring } = await pool.query(

@@ -260,14 +260,20 @@ export async function defaultAccountId(): Promise<number | null> {
   return rows[0]?.id ?? null;
 }
 
-export async function financeSummary(from: string, to: string) {
+export async function financeSummary(from: string, to: string, branchId?: number | null) {
+  // Ціле число з resolveBranch — підставляти в текст запиту безпечно
+  const accountFilter = branchId ? ` AND a.branch_id = ${branchId}` : '';
+  const txFilter = branchId
+    ? ` AND t.account_id IN (SELECT id FROM cash_accounts WHERE branch_id = ${branchId})`
+    : '';
+
   const { rows: accounts } = await pool.query(
     `SELECT a.*,
             (SELECT s.id FROM cash_shifts s WHERE s.account_id = a.id AND s.closed_at IS NULL LIMIT 1) AS open_shift_id,
             (SELECT s.opening_amount FROM cash_shifts s WHERE s.account_id = a.id AND s.closed_at IS NULL LIMIT 1) AS open_shift_amount,
             (SELECT s.opened_at FROM cash_shifts s WHERE s.account_id = a.id AND s.closed_at IS NULL LIMIT 1) AS open_shift_at
      FROM cash_accounts a
-     WHERE a.archived = false
+     WHERE a.archived = false${accountFilter}
      ORDER BY a.is_default DESC, a.id ASC`
   );
 
@@ -275,7 +281,7 @@ export async function financeSummary(from: string, to: string) {
     `SELECT c.name, c.direction, c.system_key, COALESCE(SUM(t.amount), 0) AS total, COUNT(t.id) AS n
      FROM cash_transactions t
      LEFT JOIN finance_categories c ON c.id = t.category_id
-     WHERE t.date >= $1 AND t.date <= $2
+     WHERE t.date >= $1 AND t.date <= $2${txFilter}
      GROUP BY c.name, c.direction, c.system_key
      ORDER BY total DESC`,
     [from, to]
@@ -283,9 +289,9 @@ export async function financeSummary(from: string, to: string) {
 
   const { rows: totals } = await pool.query(
     `SELECT
-       COALESCE(SUM(amount) FILTER (WHERE direction = 'income'), 0) AS income,
-       COALESCE(SUM(amount) FILTER (WHERE direction = 'expense'), 0) AS expense
-     FROM cash_transactions WHERE date >= $1 AND date <= $2`,
+       COALESCE(SUM(t.amount) FILTER (WHERE t.direction = 'income'), 0) AS income,
+       COALESCE(SUM(t.amount) FILTER (WHERE t.direction = 'expense'), 0) AS expense
+     FROM cash_transactions t WHERE t.date >= $1 AND t.date <= $2${txFilter}`,
     [from, to]
   );
 

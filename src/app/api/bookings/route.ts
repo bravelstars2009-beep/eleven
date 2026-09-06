@@ -4,6 +4,7 @@ import { addDays, format, isBefore, startOfToday, parse } from 'date-fns';
 import { ensureSchema } from '@/lib/schema';
 import { upsertClient } from '@/lib/crm';
 import { sendBookingConfirmation } from '@/lib/notifications';
+import { branchOfBarber } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
@@ -227,8 +228,8 @@ export async function POST(request: Request) {
     const endTimeStr = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
 
     const insertRes = await db.query(
-      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11) RETURNING id`,
-      [barberId, date, timeSlot, customerName, customerEmail, ipAddress, serviceId, serviceName, servicePrice, duration, endTimeStr]
+      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, branch_id) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12) RETURNING id`,
+      [barberId, date, timeSlot, customerName, customerEmail, ipAddress, serviceId, serviceName, servicePrice, duration, endTimeStr, await branchOfBarber(barberId)]
     );
 
     const bookingId = insertRes.rows[0].id;

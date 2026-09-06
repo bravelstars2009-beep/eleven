@@ -280,6 +280,32 @@ const DDL = `
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
 
+  /* ─── Філії ───
+     Одна філія створюється автоматично, тож салон з однією точкою навіть
+     не помічає, що вона є. Прив'язка — там, де річ фізично існує в одному
+     місці: майстер, каса, склад. Візит успадковує філію від майстра. */
+  CREATE TABLE IF NOT EXISTS branches (
+    id SERIAL PRIMARY KEY,
+    name TEXT NOT NULL,
+    address TEXT,
+    phone TEXT,
+    map_lat TEXT,
+    map_lng TEXT,
+    archived BOOLEAN DEFAULT false,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+  ALTER TABLE cash_accounts ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+  ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+  ALTER TABLE bookings ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+  ALTER TABLE product_sales ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+  CREATE INDEX IF NOT EXISTS idx_bookings_branch ON bookings (branch_id, date);
+  CREATE INDEX IF NOT EXISTS idx_barbers_branch ON barbers (branch_id);
+
+  /* Доступ співробітника може бути обмежений однією філією */
+  ALTER TABLE staff ADD COLUMN IF NOT EXISTS branch_id INTEGER;
+
   /* ─── Лояльність ───
      Гроші заходять у касу тоді, коли клієнт платить: поповнює депозит,
      купує сертифікат чи абонемент. Списання при візиті касу вже не чіпає,
@@ -425,6 +451,38 @@ export async function ensureSchema(): Promise<void> {
             ('Готівка', 'cash', true),
             ('Термінал', 'card', false);
         `);
+      }
+
+      /* Перша філія створюється сама, і все наявне прив'язується до неї.
+         Салон з однією точкою навіть не помітить, що філії існують —
+         вибір філій у панелі показується лише з другої. */
+      const { rows: branches } = await pool.query(`SELECT count(*)::int AS n FROM branches`);
+      if (branches[0].n === 0) {
+        const { rows: address } = await pool.query(
+          `SELECT value FROM site_settings WHERE key = 'address'`
+        );
+        await pool.query(`INSERT INTO branches (name, address) VALUES ($1, $2)`, [
+          'Головна',
+          address[0]?.value || null,
+        ]);
+      }
+
+      const { rows: first } = await pool.query(
+        `SELECT id FROM branches WHERE archived = false ORDER BY id ASC LIMIT 1`
+      );
+      const branchId = first[0]?.id;
+      if (branchId) {
+        await pool.query(`UPDATE barbers SET branch_id = $1 WHERE branch_id IS NULL`, [branchId]);
+        await pool.query(`UPDATE cash_accounts SET branch_id = $1 WHERE branch_id IS NULL`, [branchId]);
+        await pool.query(`UPDATE inventory_items SET branch_id = $1 WHERE branch_id IS NULL`, [branchId]);
+        await pool.query(`UPDATE product_sales SET branch_id = $1 WHERE branch_id IS NULL`, [branchId]);
+        // Візит належить філії свого майстра; без майстра — першій
+        await pool.query(
+          `UPDATE bookings b SET branch_id = COALESCE(
+             (SELECT br.branch_id FROM barbers br WHERE br.id::text = b.barberId), $1)
+           WHERE b.branch_id IS NULL`,
+          [branchId]
+        );
       }
     })().catch((err) => {
       ready = null;

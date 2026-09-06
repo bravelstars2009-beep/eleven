@@ -21,7 +21,7 @@ function monthRange() {
 
 const KIND_LABEL: Record<string, string> = { cash: 'Готівка', card: 'Термінал', bank: 'Банк' };
 
-export function FinanceTab({ barbers }: { barbers: any[] }) {
+export function FinanceTab({ barbers, branch = 'all' }: { barbers: any[]; branch?: string }) {
   const range = monthRange();
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -34,12 +34,14 @@ export function FinanceTab({ barbers }: { barbers: any[] }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/finance?from=${from}&to=${to}&accountId=${accountFilter}`);
+      const res = await fetch(
+        `/api/admin/finance?from=${from}&to=${to}&accountId=${accountFilter}&branchId=${branch}`
+      );
       setData(await res.json());
     } finally {
       setLoading(false);
     }
-  }, [from, to, accountFilter]);
+  }, [from, to, accountFilter, branch]);
 
   useEffect(() => {
     load();

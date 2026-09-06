@@ -4,20 +4,25 @@ import { ensureSchema } from '@/lib/schema';
 import { requirePerm } from '@/lib/auth';
 import { adjustStock, lowStockItems, alertLowStock } from '@/lib/inventory';
 import { toNumber, round2 } from '@/lib/money';
+import { resolveBranch } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (!(await requirePerm('inventory.view'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const staff = await requirePerm('inventory.view');
+  if (!staff) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
     const { searchParams } = new URL(req.url);
+    // Банка воску фізично лежить в одній точці, тож склад завжди по філії
+    const branchId = resolveBranch(searchParams.get('branchId'), staff.branchId);
+    const bf = branchId ? ` WHERE i.branch_id = ${branchId}` : '';
 
     const { rows: items } = await pool.query(
       `SELECT i.*,
               (SELECT COUNT(*) FROM service_recipes r WHERE r.item_id = i.id) AS used_in
-       FROM inventory_items i ORDER BY i.name ASC`
+       FROM inventory_items i${bf} ORDER BY i.name ASC`
     );
 
     const { rows: moves } = await pool.query(
@@ -104,10 +109,12 @@ export async function POST(req: NextRequest) {
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO inventory_items (name, unit, stock, min_stock, cost_per_unit, supplier, sale_price, for_sale)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      `INSERT INTO inventory_items (name, unit, stock, min_stock, cost_per_unit, supplier, sale_price, for_sale, branch_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+               COALESCE($9, (SELECT id FROM branches WHERE archived = false ORDER BY id ASC LIMIT 1)))
+       RETURNING id`,
       [name, unit || 'шт', toNumber(stock), toNumber(min_stock), toNumber(cost_per_unit), supplier || null,
-       toNumber(sale_price), !!for_sale]
+       toNumber(sale_price), !!for_sale, body.branchId ? Number(body.branchId) : admin.branchId]
     );
 
     const newId = rows[0].id;

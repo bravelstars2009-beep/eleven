@@ -26,7 +26,7 @@ const emptyItem = {
   for_sale: false,
 };
 
-export function InventoryTab({ services }: { services: any[] }) {
+export function InventoryTab({ services, branch = 'all' }: { services: any[]; branch?: string }) {
   const [view, setView] = useState<'stock' | 'recipes' | 'moves'>('stock');
   const [items, setItems] = useState<any[]>([]);
   const [moves, setMoves] = useState<any[]>([]);
@@ -38,7 +38,7 @@ export function InventoryTab({ services }: { services: any[] }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/admin/inventory');
+      const res = await fetch(`/api/admin/inventory?branchId=${branch}`);
       const data = await res.json();
       setItems(data.items || []);
       setMoves(data.moves || []);
@@ -47,7 +47,7 @@ export function InventoryTab({ services }: { services: any[] }) {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [branch]);
 
   useEffect(() => {
     load();

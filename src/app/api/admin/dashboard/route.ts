@@ -7,6 +7,7 @@ import { REVENUE_SQL } from '@/lib/crm';
 import { round2, toNumber } from '@/lib/money';
 import { salonNow } from '@/lib/clock';
 import { lowStockItems } from '@/lib/inventory';
+import { resolveBranch } from '@/lib/branches';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,13 +15,18 @@ export const dynamic = 'force-dynamic';
  * Огляд дня: усе, що потрібно знати з порогу — розклад, гроші, що не закрито,
  * що закінчується на складі. Кожен блок віддається лише тим, кому він дозволений.
  */
-export async function GET() {
+export async function GET(req: Request) {
   const staff = await currentStaff();
   if (!staff) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
     const { date: today, time } = salonNow();
+
+    // Ціле число з resolveBranch — підставляти в текст запиту безпечно
+    const branchId = resolveBranch(new URL(req.url).searchParams.get('branchId'), staff.branchId);
+    const bf = branchId ? ` AND b.branch_id = ${branchId}` : '';
+    const nf = branchId ? ` AND branch_id = ${branchId}` : '';
 
     const seeBookings = can(staff.role, 'bookings.view.all');
     const seeMoney = can(staff.role, 'payroll.view.all') || can(staff.role, 'finance.view');
@@ -38,7 +44,7 @@ export async function GET() {
          LEFT JOIN barbers br ON br.id::text = b.barberId
          LEFT JOIN telegram_links t ON t.email = b.customerEmail
          LEFT JOIN clients c ON c.email = b.customerEmail
-         WHERE b.date = $1
+         WHERE b.date = $1${bf}
          ORDER BY b.timeSlot ASC`,
         [today]
       );
@@ -49,7 +55,7 @@ export async function GET() {
            COUNT(*) FILTER (WHERE date = $1 AND status = 'completed') AS today_done,
            COUNT(*) FILTER (WHERE status = 'active' AND date > $1) AS upcoming,
            COUNT(*) FILTER (WHERE status = 'active' AND date < $1) AS pending
-         FROM bookings`,
+         FROM bookings WHERE true${nf}`,
         [today]
       );
 
@@ -81,7 +87,7 @@ export async function GET() {
            COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE b.status = 'completed' AND b.date = $1), 0) AS today_revenue,
            COALESCE(SUM(${REVENUE_SQL}) FILTER (WHERE b.status = 'completed' AND b.date >= $2), 0) AS month_revenue,
            COALESCE(SUM(b.payout_amount) FILTER (WHERE b.status = 'completed' AND b.date >= $2), 0) AS month_payout
-         FROM bookings b`,
+         FROM bookings b WHERE true${bf}`,
         [today, today.slice(0, 8) + '01']
       );
 
@@ -95,7 +101,9 @@ export async function GET() {
         const { rows: accounts } = await pool.query(
           `SELECT a.name, a.balance,
                   (SELECT s.id FROM cash_shifts s WHERE s.account_id = a.id AND s.closed_at IS NULL LIMIT 1) AS open_shift
-           FROM cash_accounts a WHERE a.archived = false ORDER BY a.is_default DESC, a.id ASC`
+           FROM cash_accounts a WHERE a.archived = false${
+             branchId ? ` AND a.branch_id = ${branchId}` : ''
+           } ORDER BY a.is_default DESC, a.id ASC`
         );
         result.accounts = accounts.map((a) => ({
           name: a.name,

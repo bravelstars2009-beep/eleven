@@ -30,7 +30,7 @@ const KIND_LABEL: Record<string, { text: string; cls: string }> = {
   payout: { text: 'Виплата', cls: 'info' },
 };
 
-export function PayrollTab({ barbers }: { barbers: any[] }) {
+export function PayrollTab({ barbers, branch = 'all' }: { barbers: any[]; branch?: string }) {
   const range = monthRange();
   const [from, setFrom] = useState(range.from);
   const [to, setTo] = useState(range.to);
@@ -44,12 +44,14 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`/api/admin/payroll?from=${from}&to=${to}&barberId=${barberId}`);
+      const res = await fetch(
+        `/api/admin/payroll?from=${from}&to=${to}&barberId=${barberId}&branchId=${branch}`
+      );
       setData(await res.json());
     } finally {
       setLoading(false);
     }
-  }, [from, to, barberId]);
+  }, [from, to, barberId, branch]);
 
   useEffect(() => {
     load();

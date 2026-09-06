@@ -19,6 +19,8 @@ export interface StaffContext {
   role: Role;
   /** id майстра в таблиці barbers, якщо співробітник — майстер */
   barberId: string | null;
+  /** Якщо доступ обмежено однією філією — її id, інакше null */
+  branchId: number | null;
 }
 
 /** Хто зараз у сесії та з якою роллю. null — якщо гість або доступ вимкнено. */
@@ -28,13 +30,13 @@ export async function currentStaff(): Promise<StaffContext | null> {
   if (!email) return null;
 
   if (isAdminEmail(email)) {
-    return { email, name: session?.user?.name || null, role: 'owner', barberId: null };
+    return { email, name: session?.user?.name || null, role: 'owner', barberId: null, branchId: null };
   }
 
   try {
     await ensureSchema();
     const { rows } = await pool.query(
-      `SELECT email, name, role, barber_id, active FROM staff WHERE lower(email) = lower($1)`,
+      `SELECT email, name, role, barber_id, branch_id, active FROM staff WHERE lower(email) = lower($1)`,
       [email]
     );
     const row = rows[0];
@@ -45,6 +47,7 @@ export async function currentStaff(): Promise<StaffContext | null> {
       name: row.name || session?.user?.name || null,
       role: isRole(row.role) ? row.role : 'master',
       barberId: row.barber_id ? String(row.barber_id) : null,
+      branchId: row.branch_id ? Number(row.branch_id) : null,
     };
   } catch (err) {
     console.error('currentStaff error:', err);

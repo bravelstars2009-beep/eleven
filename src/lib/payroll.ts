@@ -59,10 +59,15 @@ export interface PayrollQuery {
   to: string;
   /** 'all' або id майстра. Кабінет майстра завжди передає свій id. */
   barberId?: string | null;
+  /** null — усі філії. Майстри фільтруються за своєю філією. */
+  branchId?: number | null;
 }
 
-export async function computePayroll({ from, to, barberId }: PayrollQuery) {
+export async function computePayroll({ from, to, barberId, branchId }: PayrollQuery) {
   const scoped = barberId && barberId !== 'all' ? String(barberId) : null;
+  // Ціле число з resolveBranch — підставляти в текст запиту безпечно
+  const bf = branchId ? ` AND b.branch_id = ${branchId}` : '';
+  const staffBf = branchId ? ` branch_id = ${branchId}` : '';
 
   const visitParams: any[] = [from, to];
   let visitClause = '';
@@ -80,18 +85,20 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
             br.name AS barber_name, br.grade, br.commission_rate, br.deduct_materials
      FROM bookings b
      LEFT JOIN barbers br ON br.id::text = b.barberId
-     WHERE b.status = 'completed' AND b.date >= $1 AND b.date <= $2${visitClause}
+     WHERE b.status = 'completed' AND b.date >= $1 AND b.date <= $2${visitClause}${bf}
      ORDER BY b.date DESC, b.timeSlot DESC`,
     visitParams
   );
 
   // Усіх майстрів беремо окремо: оклад нараховується навіть без жодного візиту
   const staffParams: any[] = [];
-  let staffClause = '';
+  const staffConds: string[] = [];
   if (scoped) {
     staffParams.push(scoped);
-    staffClause = ` WHERE id::text = $1`;
+    staffConds.push(`id::text = $1`);
   }
+  if (staffBf) staffConds.push(staffBf.trim());
+  const staffClause = staffConds.length ? ` WHERE ${staffConds.join(' AND ')}` : '';
   const { rows: staff } = await pool.query(
     `SELECT id, name, grade, commission_rate, deduct_materials, fixed_salary, goods_commission_rate
      FROM barbers${staffClause} ORDER BY id ASC`,
@@ -117,7 +124,9 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
     `SELECT barber_id, COALESCE(SUM(total), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost,
             COALESCE(SUM(commission), 0) AS commission, COUNT(*) AS n
      FROM product_sales
-     WHERE barber_id IS NOT NULL AND date >= $1 AND date <= $2${scoped ? ' AND barber_id = $3' : ''}
+     WHERE barber_id IS NOT NULL AND date >= $1 AND date <= $2${scoped ? ' AND barber_id = $3' : ''}${
+       branchId ? ` AND branch_id = ${branchId}` : ''
+     }
      GROUP BY barber_id`,
     scoped ? [from, to, scoped] : [from, to]
   );
@@ -266,7 +275,9 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
   const { rows: pendingRows } = await pool.query(
     `SELECT COUNT(*) AS n FROM bookings
      WHERE status = 'active' AND date >= $1 AND date <= $2
-       AND date < to_char(CURRENT_DATE, 'YYYY-MM-DD')${scoped ? ' AND barberId = $3' : ''}`,
+       AND date < to_char(CURRENT_DATE, 'YYYY-MM-DD')${scoped ? ' AND barberId = $3' : ''}${
+         branchId ? ` AND branch_id = ${branchId}` : ''
+       }`,
     scoped ? [from, to, scoped] : [from, to]
   );
 
