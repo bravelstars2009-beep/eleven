@@ -19,6 +19,7 @@ export async function GET() {
         commission_rate: toNumber(b.commission_rate, 35),
         deduct_materials: b.deduct_materials !== false,
         fixed_salary: toNumber(b.fixed_salary),
+        goods_commission_rate: toNumber(b.goods_commission_rate),
       })),
     });
   } catch (error) {
@@ -42,30 +43,31 @@ export async function POST(req: NextRequest) {
         : toNumber(body.commission_rate, gradeRate(grade));
     const deduct = body.deduct_materials !== false;
     const salary = Math.max(0, toNumber(body.fixed_salary));
+    const goodsRate = Math.max(0, Math.min(100, toNumber(body.goods_commission_rate)));
 
     if (id) {
       if (image_base64) {
         await pool.query(
           `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4, time_slots = $5,
                               grade = $6, commission_rate = $7, deduct_materials = $8, telegram_id = $9,
-                              fixed_salary = $10
-           WHERE id = $11`,
-          [name, title, image_base64, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary, id]
+                              fixed_salary = $10, goods_commission_rate = $11
+           WHERE id = $12`,
+          [name, title, image_base64, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary, goodsRate, id]
         );
       } else {
         await pool.query(
           `UPDATE barbers SET name = $1, title = $2, days_off = $3, time_slots = $4,
                               grade = $5, commission_rate = $6, deduct_materials = $7, telegram_id = $8,
-                              fixed_salary = $9
-           WHERE id = $10`,
-          [name, title, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary, id]
+                              fixed_salary = $9, goods_commission_rate = $10
+           WHERE id = $11`,
+          [name, title, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary, goodsRate, id]
         );
       }
     } else {
       await pool.query(
-        `INSERT INTO barbers (name, title, image_base64, days_off, time_slots, grade, commission_rate, deduct_materials, telegram_id, fixed_salary)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [name, title, image_base64 || null, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary]
+        `INSERT INTO barbers (name, title, image_base64, days_off, time_slots, grade, commission_rate, deduct_materials, telegram_id, fixed_salary, goods_commission_rate)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [name, title, image_base64 || null, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, salary, goodsRate]
       );
     }
 

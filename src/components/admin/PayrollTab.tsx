@@ -63,9 +63,9 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
 
   const exportCsv = () => {
     if (!data?.barbers?.length) return;
-    const header = ['Майстер', 'Грейд', 'Оклад за період', 'Відсоток з візитів', 'Премії', 'Штрафи', 'Нараховано', 'Видано', 'До видачі'];
+    const header = ['Майстер', 'Грейд', 'Оклад за період', 'Відсоток з візитів', 'Відсоток з товару', 'Премії', 'Штрафи', 'Нараховано', 'Видано', 'До видачі'];
     const rows = data.barbers.map((b: any) => [
-      b.barberName, b.gradeLabel, b.fixedSalary, b.commission, b.bonuses, b.fines, b.accrued, b.paidOut, b.toPay,
+      b.barberName, b.gradeLabel, b.fixedSalary, b.commission, b.goodsCommission, b.bonuses, b.fines, b.accrued, b.paidOut, b.toPay,
     ]);
     const csv = [header, ...rows]
       .map((r) => r.map((c: any) => `"${String(c ?? '').replace(/"/g, '""')}"`).join(';'))
@@ -80,7 +80,8 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
 
   const totals = data?.totals || {
     visits: 0, revenue: 0, materialCost: 0, fixedSalary: 0,
-    commission: 0, bonuses: 0, fines: 0, accrued: 0, paidOut: 0, toPay: 0, salon: 0,
+    commission: 0, goodsRevenue: 0, goodsCost: 0, goodsCommission: 0,
+    bonuses: 0, fines: 0, accrued: 0, paidOut: 0, toPay: 0, salon: 0,
   };
 
   return (
@@ -95,6 +96,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 14 }}>
           <span className="chip">Оклад за період</span>
           <span className="chip">+ відсоток з візитів</span>
+          <span className="chip">+ відсоток з проданого товару</span>
           <span className="chip">+ премії</span>
           <span className="chip">− штрафи</span>
           <span className="chip accent">= нараховано</span>
@@ -175,6 +177,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
           <div className="stat-value accent">{money(totals.accrued)}</div>
           <div className="stat-note">
             оклад {money(totals.fixedSalary)} + відсоток {money(totals.commission)}
+            {totals.goodsCommission > 0 && ` + товар ${money(totals.goodsCommission)}`}
           </div>
         </div>
         <div className="stat">
@@ -207,6 +210,7 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
                   <th>Візити</th>
                   <th>Оклад</th>
                   <th>Відсоток</th>
+                  <th>З товару</th>
                   <th>Премії</th>
                   <th>Штрафи</th>
                   <th>Нараховано</th>
@@ -233,6 +237,14 @@ export function PayrollTab({ barbers }: { barbers: any[] }) {
                       )}
                     </td>
                     <td className="num">{money(b.commission)}</td>
+                    <td className="num">
+                      {b.goodsCommission ? money(b.goodsCommission) : '—'}
+                      {b.goodsCommission > 0 && (
+                        <div className="cell-sub">
+                          {b.goodsSales} прод. на {money(b.goodsRevenue)}
+                        </div>
+                      )}
+                    </td>
                     <td className="num" style={{ color: b.bonuses ? 'var(--ok)' : undefined }}>
                       {b.bonuses ? `+ ${money(b.bonuses)}` : '—'}
                     </td>

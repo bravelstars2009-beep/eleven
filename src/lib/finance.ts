@@ -20,6 +20,7 @@ export interface TransactionInput {
   bookingId?: number | null;
   barberId?: string | null;
   payrollEntryId?: number | null;
+  saleId?: number | null;
   transferTo?: number | null;
   note?: string | null;
   author?: string | null;
@@ -58,8 +59,8 @@ export async function recordTransaction(input: TransactionInput): Promise<number
     const { rows } = await client.query(
       `INSERT INTO cash_transactions
          (account_id, shift_id, direction, amount, category_id, booking_id, barber_id,
-          payroll_entry_id, transfer_to, date, note, author)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+          payroll_entry_id, sale_id, transfer_to, date, note, author)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
        ON CONFLICT DO NOTHING
        RETURNING id`,
       [
@@ -71,6 +72,7 @@ export async function recordTransaction(input: TransactionInput): Promise<number
         input.bookingId ?? null,
         input.barberId ?? null,
         input.payrollEntryId ?? null,
+        input.saleId ?? null,
         input.transferTo ?? null,
         date,
         input.note ?? null,
@@ -128,6 +130,14 @@ export async function deleteTransaction(id: number): Promise<boolean> {
 /** Прибирає виплату з каси разом із видаленням зарплатної операції. */
 export async function removePayrollExpense(entryId: number): Promise<boolean> {
   const { rows } = await pool.query(`SELECT id FROM cash_transactions WHERE payroll_entry_id = $1`, [entryId]);
+  if (!rows.length) return false;
+  for (const row of rows) await deleteTransaction(Number(row.id));
+  return true;
+}
+
+/** Прибирає з каси гроші за продаж товару — при скасуванні продажу. */
+export async function removeSaleIncome(saleId: number): Promise<boolean> {
+  const { rows } = await pool.query(`SELECT id FROM cash_transactions WHERE sale_id = $1`, [saleId]);
   if (!rows.length) return false;
   for (const row of rows) await deleteTransaction(Number(row.id));
   return true;

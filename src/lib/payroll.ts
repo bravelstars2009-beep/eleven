@@ -93,7 +93,8 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
     staffClause = ` WHERE id::text = $1`;
   }
   const { rows: staff } = await pool.query(
-    `SELECT id, name, grade, commission_rate, deduct_materials, fixed_salary FROM barbers${staffClause} ORDER BY id ASC`,
+    `SELECT id, name, grade, commission_rate, deduct_materials, fixed_salary, goods_commission_rate
+     FROM barbers${staffClause} ORDER BY id ASC`,
     staffParams
   );
 
@@ -111,6 +112,16 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
     entryParams
   );
 
+  // Відсоток із проданого товару — окрема стаття, не змішується з послугами
+  const { rows: saleRows } = await pool.query(
+    `SELECT barber_id, COALESCE(SUM(total), 0) AS revenue, COALESCE(SUM(cost), 0) AS cost,
+            COALESCE(SUM(commission), 0) AS commission, COUNT(*) AS n
+     FROM product_sales
+     WHERE barber_id IS NOT NULL AND date >= $1 AND date <= $2${scoped ? ' AND barber_id = $3' : ''}
+     GROUP BY barber_id`,
+    scoped ? [from, to, scoped] : [from, to]
+  );
+
   const byBarber = new Map<string, any>();
 
   const bucketFor = (id: string, source?: any) => {
@@ -125,10 +136,15 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
         deductMaterials: source?.deduct_materials !== false,
         fixedSalaryMonthly: round2(toNumber(source?.fixed_salary)),
         fixedSalary: proratedSalary(toNumber(source?.fixed_salary), from, to),
+        goodsRate: toNumber(source?.goods_commission_rate),
         visits: 0,
         revenue: 0,
         materialCost: 0,
         commission: 0,
+        goodsRevenue: 0,
+        goodsCost: 0,
+        goodsCommission: 0,
+        goodsSales: 0,
         bonuses: 0,
         fines: 0,
         paidOut: 0,
@@ -198,17 +214,29 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
     else bucket.paidOut = round2(bucket.paidOut + e.amount); // advance | payout
   }
 
+  for (const s of saleRows) {
+    const bucket = bucketFor(String(s.barber_id));
+    bucket.goodsRevenue = round2(bucket.goodsRevenue + toNumber(s.revenue));
+    bucket.goodsCost = round2(bucket.goodsCost + toNumber(s.cost));
+    bucket.goodsCommission = round2(bucket.goodsCommission + toNumber(s.commission));
+    bucket.goodsSales += Number(s.n) || 0;
+  }
+
   const barbers = [...byBarber.values()]
     .map((b) => {
-      const accrued = round2(b.fixedSalary + b.commission + b.bonuses - b.fines);
+      const accrued = round2(b.fixedSalary + b.commission + b.goodsCommission + b.bonuses - b.fines);
       return {
         ...b,
         accrued,
         toPay: round2(accrued - b.paidOut),
-        salon: round2(b.revenue - b.materialCost - accrued),
+        // Салону лишається все, що принесли послуги й товар, за вирахуванням
+        // собівартості та всього нарахованого майстрові
+        salon: round2(b.revenue - b.materialCost + b.goodsRevenue - b.goodsCost - accrued),
       };
     })
-    .filter((b) => b.visits > 0 || b.fixedSalary > 0 || b.bonuses || b.fines || b.paidOut)
+    .filter(
+      (b) => b.visits > 0 || b.fixedSalary > 0 || b.goodsCommission || b.bonuses || b.fines || b.paidOut
+    )
     .sort((a, b) => b.toPay - a.toPay);
 
   const totals = barbers.reduce(
@@ -218,6 +246,9 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
       materialCost: round2(acc.materialCost + b.materialCost),
       fixedSalary: round2(acc.fixedSalary + b.fixedSalary),
       commission: round2(acc.commission + b.commission),
+      goodsRevenue: round2(acc.goodsRevenue + b.goodsRevenue),
+      goodsCost: round2(acc.goodsCost + b.goodsCost),
+      goodsCommission: round2(acc.goodsCommission + b.goodsCommission),
       bonuses: round2(acc.bonuses + b.bonuses),
       fines: round2(acc.fines + b.fines),
       accrued: round2(acc.accrued + b.accrued),
@@ -227,6 +258,7 @@ export async function computePayroll({ from, to, barberId }: PayrollQuery) {
     }),
     {
       visits: 0, revenue: 0, materialCost: 0, fixedSalary: 0, commission: 0,
+      goodsRevenue: 0, goodsCost: 0, goodsCommission: 0,
       bonuses: 0, fines: 0, accrued: 0, paidOut: 0, toPay: 0, salon: 0,
     }
   );

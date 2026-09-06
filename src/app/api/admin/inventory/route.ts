@@ -38,6 +38,8 @@ export async function GET(req: NextRequest) {
         min_stock: toNumber(i.min_stock),
         cost_per_unit: toNumber(i.cost_per_unit),
         supplier: i.supplier || '',
+        sale_price: round2(toNumber(i.sale_price)),
+        for_sale: !!i.for_sale,
         usedIn: Number(i.used_in) || 0,
         low: toNumber(i.stock) <= toNumber(i.min_stock) && toNumber(i.min_stock) > 0,
         value: round2(toNumber(i.stock) * toNumber(i.cost_per_unit)),
@@ -85,24 +87,27 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ success: true, alerted: sent });
     }
 
-    const { id, name, unit, stock, min_stock, cost_per_unit, supplier } = body;
+    const { id, name, unit, stock, min_stock, cost_per_unit, supplier, sale_price, for_sale } = body;
     if (!name || !String(name).trim()) {
       return NextResponse.json({ error: 'Вкажіть назву позиції' }, { status: 400 });
     }
 
     if (id) {
       await pool.query(
-        `UPDATE inventory_items SET name = $1, unit = $2, min_stock = $3, cost_per_unit = $4, supplier = $5
-         WHERE id = $6`,
-        [name, unit || 'шт', toNumber(min_stock), toNumber(cost_per_unit), supplier || null, id]
+        `UPDATE inventory_items SET name = $1, unit = $2, min_stock = $3, cost_per_unit = $4, supplier = $5,
+                sale_price = $6, for_sale = $7
+         WHERE id = $8`,
+        [name, unit || 'шт', toNumber(min_stock), toNumber(cost_per_unit), supplier || null,
+         toNumber(sale_price), !!for_sale, id]
       );
       return NextResponse.json({ success: true, id });
     }
 
     const { rows } = await pool.query(
-      `INSERT INTO inventory_items (name, unit, stock, min_stock, cost_per_unit, supplier)
-       VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-      [name, unit || 'шт', toNumber(stock), toNumber(min_stock), toNumber(cost_per_unit), supplier || null]
+      `INSERT INTO inventory_items (name, unit, stock, min_stock, cost_per_unit, supplier, sale_price, for_sale)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+      [name, unit || 'шт', toNumber(stock), toNumber(min_stock), toNumber(cost_per_unit), supplier || null,
+       toNumber(sale_price), !!for_sale]
     );
 
     const newId = rows[0].id;

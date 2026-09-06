@@ -14,7 +14,17 @@ const REASON_LABEL: Record<string, string> = {
   revert: 'Повернення на склад',
 };
 
-const emptyItem = { id: null as number | null, name: '', unit: 'шт', stock: '', min_stock: '', cost_per_unit: '', supplier: '' };
+const emptyItem = {
+  id: null as number | null,
+  name: '',
+  unit: 'шт',
+  stock: '',
+  min_stock: '',
+  cost_per_unit: '',
+  supplier: '',
+  sale_price: '',
+  for_sale: false,
+};
 
 export function InventoryTab({ services }: { services: any[] }) {
   const [view, setView] = useState<'stock' | 'recipes' | 'moves'>('stock');
@@ -218,6 +228,8 @@ export function InventoryTab({ services }: { services: any[] }) {
                                   min_stock: String(i.min_stock),
                                   cost_per_unit: String(i.cost_per_unit),
                                   supplier: i.supplier || '',
+                                  sale_price: i.sale_price ? String(i.sale_price) : '',
+                                  for_sale: !!i.for_sale,
                                 })
                               }
                             >
@@ -358,6 +370,31 @@ export function InventoryTab({ services }: { services: any[] }) {
                   value={editing.supplier}
                   onChange={(e) => setEditing({ ...editing, supplier: e.target.value })}
                 />
+              </div>
+              <div className="form-field">
+                <label>Ціна продажу, грн</label>
+                <input
+                  className="field"
+                  type="number"
+                  step="0.01"
+                  value={editing.sale_price}
+                  onChange={(e) => setEditing({ ...editing, sale_price: e.target.value })}
+                />
+                <span className="field-hint">
+                  {editing.sale_price && editing.cost_per_unit
+                    ? `Націнка ${money(Number(editing.sale_price) - Number(editing.cost_per_unit))}`
+                    : 'За скільки продаєте клієнту'}
+                </span>
+              </div>
+              <div className="form-field span-2">
+                <label className="check-line">
+                  <input
+                    type="checkbox"
+                    checked={editing.for_sale}
+                    onChange={(e) => setEditing({ ...editing, for_sale: e.target.checked })}
+                  />
+                  <span>Продається клієнтам — показувати у вкладці «Продажі»</span>
+                </label>
               </div>
             </div>
 

@@ -167,6 +167,20 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                     />
                   </div>
                   <div className="form-field">
+                    <label>Відсоток із продажу товару, %</label>
+                    <input
+                      className="field"
+                      type="number"
+                      step="0.5"
+                      placeholder="0 — без відсотка"
+                      value={b.goods_commission_rate ?? 0}
+                      onChange={(e) => patch(index, { goods_commission_rate: e.target.value })}
+                    />
+                    <span className="field-hint">
+                      Окремо від ставки за послуги: скільки майстер отримує, продавши віск чи шампунь.
+                    </span>
+                  </div>
+                  <div className="form-field">
                     <label>Telegram ID для сповіщень</label>
                     <input
                       className="field"

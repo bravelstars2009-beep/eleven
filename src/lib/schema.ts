@@ -130,6 +130,47 @@ const DDL = `
   );
   CREATE UNIQUE INDEX IF NOT EXISTS idx_recipe_pair ON service_recipes (service_id, item_id);
 
+  /* Роздрібна ціна: собівартість уже є в cost_per_unit, це ціна для клієнта */
+  ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS sale_price NUMERIC(10,2) DEFAULT 0;
+  ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS for_sale BOOLEAN DEFAULT false;
+
+  /* Відсоток майстра з продажу товару — окремий від відсотка за послуги */
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS goods_commission_rate NUMERIC(5,2) DEFAULT 0;
+
+  /* ─── Продаж товару ─── */
+  CREATE TABLE IF NOT EXISTS product_sales (
+    id SERIAL PRIMARY KEY,
+    date TEXT NOT NULL,
+    client_email TEXT,
+    client_name TEXT,
+    barber_id TEXT,
+    account_id INTEGER,
+    total NUMERIC(10,2) NOT NULL DEFAULT 0,
+    cost NUMERIC(10,2) NOT NULL DEFAULT 0,
+    commission NUMERIC(10,2) NOT NULL DEFAULT 0,
+    note TEXT,
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_sales_date ON product_sales (date);
+  CREATE INDEX IF NOT EXISTS idx_sales_barber ON product_sales (barber_id, date);
+
+  CREATE TABLE IF NOT EXISTS product_sale_items (
+    id SERIAL PRIMARY KEY,
+    sale_id INTEGER NOT NULL REFERENCES product_sales(id) ON DELETE CASCADE,
+    item_id INTEGER,
+    name TEXT NOT NULL,
+    unit TEXT,
+    qty NUMERIC(12,3) NOT NULL,
+    price NUMERIC(10,2) NOT NULL,
+    cost NUMERIC(10,2) NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_sale_items ON product_sale_items (sale_id);
+
+  /* Прив'язка руху по касі до продажу, щоб скасування повертало гроші */
+  ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS sale_id INTEGER;
+  CREATE INDEX IF NOT EXISTS idx_tx_sale ON cash_transactions (sale_id);
+
   /* ─── Склад: рух товару (прихід / списання / інвентаризація) ─── */
   CREATE TABLE IF NOT EXISTS inventory_moves (
     id SERIAL PRIMARY KEY,
