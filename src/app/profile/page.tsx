@@ -16,6 +16,7 @@ export default function ProfilePage() {
   const { data: session, status } = useSession();
   const [bookings, setBookings] = useState<any[]>([]);
   const [stats, setStats] = useState({ visits: 0, spent: 0, upcoming: 0 });
+  const [staffLink, setStaffLink] = useState<{ href: string; label: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [customAvatar, setCustomAvatar] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -91,6 +92,20 @@ export default function ProfilePage() {
         .then(data => {
           if (data.avatarUrl) setCustomAvatar(data.avatarUrl);
         });
+
+      // Співробітникам показуємо вхід у їхній розділ — роль визначає сервер
+      fetch("/api/staff/session")
+        .then(res => res.json())
+        .then(data => {
+          if (!data.signedIn) return setStaffLink(null);
+          const adminPerms = ['bookings.view.all', 'clients.view', 'payroll.view.all', 'inventory.view'];
+          if (data.permissions?.some((p: string) => adminPerms.includes(p))) {
+            setStaffLink({ href: '/admin', label: 'Панель керування' });
+          } else if (data.permissions?.length) {
+            setStaffLink({ href: '/staff', label: 'Мій кабінет співробітника' });
+          }
+        })
+        .catch(() => setStaffLink(null));
     }
   }, [status, session]);
 
@@ -149,11 +164,9 @@ export default function ProfilePage() {
               <h2 style={{ fontSize: '24px', marginBottom: '8px' }}>{session?.user?.name}</h2>
               <p style={{ color: 'var(--text-secondary)', marginBottom: '32px' }}>{session?.user?.email}</p>
               
-              {session?.user?.email === 'vp4886408@gmail.com' && (
-                <Link href="/admin" style={{ display: 'block', width: '100%', marginBottom: '16px' }}>
-                  <button className="btn-primary" style={{ width: '100%', background: 'var(--text-primary)', color: 'var(--bg-dark)' }}>
-                    Управління сайтом (Адмін-панель)
-                  </button>
+              {staffLink && (
+                <Link href={staffLink.href} style={{ display: 'block', width: '100%', marginBottom: '16px' }}>
+                  <button className="btn-primary" style={{ width: '100%' }}>{staffLink.label}</button>
                 </Link>
               )}
 

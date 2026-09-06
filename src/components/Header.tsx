@@ -4,8 +4,6 @@ import { useSession, signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { IconBell, IconDownload } from "@/components/Icons";
 
-const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
-
 const VAPID_PUBLIC =
   "BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc";
 
@@ -22,8 +20,25 @@ export function Header() {
   const { data: session } = useSession();
   const [canInstall, setCanInstall] = useState(false);
   const [pushOn, setPushOn] = useState(false);
+  const [staff, setStaff] = useState<{ permissions: string[]; roleLabel: string } | null>(null);
 
-  const isAdmin = ADMIN_EMAILS.includes(session?.user?.email || "");
+  // Роль визначає сервер: у панель пускаємо лише тих, хто там щось бачить
+  const canOpenAdmin = !!staff?.permissions?.some((p) =>
+    ['bookings.view.all', 'clients.view', 'payroll.view.all', 'inventory.view'].includes(p)
+  );
+  const isStaff = !!staff?.permissions?.length;
+  const isAdmin = canOpenAdmin;
+
+  useEffect(() => {
+    if (!session) {
+      setStaff(null);
+      return;
+    }
+    fetch("/api/staff/session")
+      .then((r) => r.json())
+      .then((data) => setStaff(data.signedIn ? data : null))
+      .catch(() => setStaff(null));
+  }, [session]);
 
   useEffect(() => {
     const handleInstallable = () => setCanInstall(true);
@@ -120,9 +135,14 @@ export function Header() {
             Увійти
           </button>
         )}
-        {isAdmin && (
+        {isStaff && !canOpenAdmin && (
+          <Link href="/staff" className="nav-link" style={{ color: "var(--accent)" }}>
+            Мій кабінет
+          </Link>
+        )}
+        {canOpenAdmin && (
           <Link href="/admin" className="nav-link" style={{ color: "var(--accent)" }}>
-            Адмін
+            Панель
           </Link>
         )}
       </nav>

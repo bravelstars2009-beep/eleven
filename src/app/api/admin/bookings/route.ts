@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
-import { requireAdmin } from '@/lib/auth';
+import { requirePerm } from '@/lib/auth';
 import { REVENUE_SQL } from '@/lib/crm';
 import { calcPayout, parsePrice, toNumber, round2, formatUAH } from '@/lib/money';
 import { writeOffBooking, revertWriteOff, getRecipe, alertLowStock } from '@/lib/inventory';
@@ -12,7 +12,7 @@ export const dynamic = 'force-dynamic';
 const VALID_STATUSES = ['active', 'completed', 'no_show', 'cancelled'];
 
 export async function GET(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('bookings.view.all'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -76,7 +76,7 @@ export async function GET(req: NextRequest) {
 
 /** Зміна статусу візиту: тут відбувається списання зі складу і нарахування зарплати. */
 export async function PATCH(req: NextRequest) {
-  const admin = await requireAdmin();
+  const admin = await requirePerm('bookings.manage');
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
@@ -98,7 +98,7 @@ export async function PATCH(req: NextRequest) {
 
     // Повертаємо матеріали на склад, якщо візит більше не вважається виконаним
     if (booking.status === 'completed' && status !== 'completed') {
-      await revertWriteOff(Number(id), admin);
+      await revertWriteOff(Number(id), admin.email);
       await pool.query(
         `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL WHERE id = $1`,
         [id]
@@ -112,7 +112,7 @@ export async function PATCH(req: NextRequest) {
         ? toNumber(finalPrice)
         : parsePrice(booking.serviceprice);
 
-      const writeOff = await writeOffBooking(Number(id), consumption, admin);
+      const writeOff = await writeOffBooking(Number(id), consumption, admin.email);
       const materialCost = writeOff.skipped ? toNumber(booking.material_cost) : writeOff.materialCost;
 
       const rate = toNumber(booking.commission_rate, 35);
@@ -160,7 +160,7 @@ export async function PATCH(req: NextRequest) {
 
 /** Попередній перегляд техкарти перед закриттям візиту. */
 export async function PUT(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('bookings.manage'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -184,7 +184,7 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const admin = await requireAdmin();
+  const admin = await requirePerm('bookings.manage');
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
@@ -193,7 +193,7 @@ export async function DELETE(req: NextRequest) {
     if (!id) return NextResponse.json({ error: 'Missing ID' }, { status: 400 });
 
     // Повертаємо матеріали, щоб видалення запису не «з'їдало» склад
-    await revertWriteOff(Number(id), admin).catch(() => {});
+    await revertWriteOff(Number(id), admin.email).catch(() => {});
     await pool.query(`DELETE FROM notification_log WHERE booking_id = $1`, [id]);
     await pool.query(`DELETE FROM bookings WHERE id = $1`, [id]);
 

@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
-import { requireAdmin } from '@/lib/auth';
+import { requirePerm } from '@/lib/auth';
 import { adjustStock, lowStockItems, alertLowStock } from '@/lib/inventory';
 import { toNumber, round2 } from '@/lib/money';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('inventory.view'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -63,7 +63,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const admin = await requireAdmin();
+  const admin = await requirePerm('inventory.manage');
   if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
@@ -76,7 +76,7 @@ export async function POST(req: NextRequest) {
       if (!itemId || !toNumber(delta)) {
         return NextResponse.json({ error: 'Вкажіть позицію та кількість' }, { status: 400 });
       }
-      await adjustStock(Number(itemId), toNumber(delta), reason || (toNumber(delta) > 0 ? 'arrival' : 'manual'), admin);
+      await adjustStock(Number(itemId), toNumber(delta), reason || (toNumber(delta) > 0 ? 'arrival' : 'manual'), admin.email);
       return NextResponse.json({ success: true });
     }
 
@@ -109,7 +109,7 @@ export async function POST(req: NextRequest) {
     if (toNumber(stock) > 0) {
       await pool.query(
         `INSERT INTO inventory_moves (item_id, delta, reason, author) VALUES ($1, $2, 'initial', $3)`,
-        [newId, toNumber(stock), admin]
+        [newId, toNumber(stock), admin.email]
       );
     }
 
@@ -121,7 +121,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('inventory.manage'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();

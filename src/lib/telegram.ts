@@ -105,6 +105,7 @@ export async function notifyClient(email: string, text: string, keyboard?: Inlin
 export async function notifyStaff(text: string, barberId?: string | null) {
   const targets = new Set<string>();
 
+  // Читаємо env напряму, щоб не тягнути next-auth у фонові розсилки
   const adminEmails = (process.env.ADMIN_EMAILS || 'vp4886408@gmail.com,eleven.barberwork@gmail.com')
     .split(',')
     .map((e) => e.trim())

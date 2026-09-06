@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
-import { requireAdmin } from '@/lib/auth';
+import { requirePerm } from '@/lib/auth';
 import { listClients, getClient, type ClientSort } from '@/lib/crm';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('clients.view'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -42,7 +42,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!(await requirePerm('clients.edit'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();

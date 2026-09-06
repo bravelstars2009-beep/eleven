@@ -1,7 +1,7 @@
 "use client";
 import { useSession } from 'next-auth/react';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { redirect } from 'next/navigation';
+import Link from 'next/link';
 
 import { BookingsTab } from '@/components/admin/BookingsTab';
 import { ClientsTab } from '@/components/admin/ClientsTab';
@@ -12,6 +12,7 @@ import { BarbersTab } from '@/components/admin/BarbersTab';
 import { ServicesTab } from '@/components/admin/ServicesTab';
 import { GalleryTab } from '@/components/admin/GalleryTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
+import { StaffTab } from '@/components/admin/StaffTab';
 import {
   IconCalendar,
   IconUsers,
@@ -24,29 +25,24 @@ import {
   IconSettings,
   IconClose,
   IconBell,
+  IconAlert,
 } from '@/components/Icons';
 
-const ADMIN_EMAILS = ['vp4886408@gmail.com', 'eleven.barberwork@gmail.com'];
-
-type TabId = 'bookings' | 'clients' | 'payroll' | 'inventory' | 'reviews' | 'barbers' | 'services' | 'gallery' | 'settings';
+type TabId =
+  | 'bookings' | 'clients' | 'payroll' | 'inventory' | 'reviews'
+  | 'barbers' | 'services' | 'gallery' | 'staff' | 'settings';
 
 const DEFAULT_SETTINGS = {
-  phone: '',
-  email: '',
-  address: '',
-  time_slots: '',
-  days_off: '',
-  admin_push_filter: 'all',
-  hero_title: '',
-  hero_description: '',
-  map_lat: '',
-  map_lng: '',
-  map_url: '',
+  phone: '', email: '', address: '', time_slots: '', days_off: '',
+  admin_push_filter: 'all', hero_title: '', hero_description: '',
+  map_lat: '', map_lng: '', map_url: '',
 };
 
 export default function AdminPage() {
-  const { data: session, status } = useSession();
-  const isAdmin = status === 'authenticated' && ADMIN_EMAILS.includes(session?.user?.email || '');
+  const { status } = useSession();
+
+  const [me, setMe] = useState<any>(null);
+  const [meLoaded, setMeLoaded] = useState(false);
 
   const [tab, setTab] = useState<TabId>('bookings');
   const [settings, setSettings] = useState({ ...DEFAULT_SETTINGS });
@@ -61,6 +57,11 @@ export default function AdminPage() {
   const [soundEnabled, setSoundEnabled] = useState(true);
   const lastBookingId = useRef(0);
   const seeded = useRef(false);
+
+  const allow = useCallback(
+    (perm: string) => Array.isArray(me?.permissions) && me.permissions.includes(perm),
+    [me]
+  );
 
   const showToast = (text: string) => {
     setToast(text);
@@ -86,9 +87,33 @@ export default function AdminPage() {
     }
   };
 
+  // Хто зайшов і що йому дозволено
+  useEffect(() => {
+    if (status !== 'authenticated') {
+      if (status === 'unauthenticated') setMeLoaded(true);
+      return;
+    }
+    fetch('/api/staff/session')
+      .then((r) => r.json())
+      .then((data) => {
+        setMe(data);
+        const first: TabId | null =
+          data.permissions?.includes('bookings.view.all') ? 'bookings'
+          : data.permissions?.includes('clients.view') ? 'clients'
+          : data.permissions?.includes('payroll.view.all') ? 'payroll'
+          : data.permissions?.includes('inventory.view') ? 'inventory'
+          : null;
+        if (first) setTab(first);
+      })
+      .catch(() => setMe(null))
+      .finally(() => setMeLoaded(true));
+  }, [status]);
+
   const loadBookings = useCallback(async () => {
+    if (!allow('bookings.view.all')) return;
     try {
       const res = await fetch('/api/admin/bookings');
+      if (!res.ok) return;
       const data = await res.json();
       const list = data.bookings || [];
       setPendingClosure(data.pendingClosure || 0);
@@ -105,36 +130,31 @@ export default function AdminPage() {
       seeded.current = true;
       setBookings(list);
     } catch {
-      /* мережа може блимати — просто чекаємо наступний цикл */
+      /* мережа може блимати — чекаємо наступний цикл */
     }
-  }, [soundEnabled]);
+  }, [soundEnabled, allow]);
 
   const loadCatalog = useCallback(() => {
-    fetch('/api/admin/barbers').then((r) => r.json()).then((d) => setBarbers(d.barbers || []));
-    fetch('/api/admin/services').then((r) => r.json()).then((d) => setServices(d.services || []));
-    fetch('/api/gallery').then((r) => r.json()).then((d) => setGallery(d.gallery || []));
+    fetch('/api/admin/barbers').then((r) => r.json()).then((d) => setBarbers(d.barbers || [])).catch(() => {});
+    fetch('/api/admin/services').then((r) => r.json()).then((d) => setServices(d.services || [])).catch(() => {});
+    fetch('/api/gallery').then((r) => r.json()).then((d) => setGallery(d.gallery || [])).catch(() => {});
   }, []);
 
   useEffect(() => {
-    if (status === 'unauthenticated') redirect('/');
-    if (status === 'authenticated' && !isAdmin) redirect('/');
-    if (!isAdmin) return;
-
-    fetch('/api/admin/settings')
-      .then((r) => r.json())
-      .then((d) => setSettings({ ...DEFAULT_SETTINGS, ...d }));
+    if (!me?.signedIn) return;
+    fetch('/api/admin/settings').then((r) => r.json()).then((d) => setSettings({ ...DEFAULT_SETTINGS, ...d })).catch(() => {});
     loadCatalog();
     loadBookings();
 
     const saved = localStorage.getItem('admin_sound_enabled');
     if (saved !== null) setSoundEnabled(saved === 'true');
-  }, [status, isAdmin, loadCatalog, loadBookings]);
+  }, [me, loadCatalog, loadBookings]);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!allow('bookings.view.all')) return;
     const timer = setInterval(loadBookings, 15000);
     return () => clearInterval(timer);
-  }, [isAdmin, loadBookings]);
+  }, [allow, loadBookings]);
 
   const saveSettings = async () => {
     setSavingSettings(true);
@@ -147,36 +167,60 @@ export default function AdminPage() {
     showToast('Налаштування збережено');
   };
 
-  if (status === 'loading') {
+  if (status === 'loading' || !meLoaded) {
     return <div style={{ paddingTop: 180, textAlign: 'center', color: 'var(--ink-soft)' }}>Завантаження…</div>;
   }
-  if (!isAdmin) return null;
+
+  // Майстер сюди не заходить — у нього власний кабінет
+  if (!me?.signedIn || (!allow('bookings.view.all') && !allow('clients.view') && !allow('payroll.view.all') && !allow('inventory.view'))) {
+    return (
+      <main>
+        <div className="container admin-shell" style={{ maxWidth: 560 }}>
+          <h1 className="admin-title">Недостатньо прав</h1>
+          <div className="card" style={{ marginTop: 20 }}>
+            <div className="card-title">
+              <IconAlert size={16} /> Панель керування закрита для вашої ролі
+            </div>
+            <p className="card-hint">
+              {me?.signedIn
+                ? `Ваша роль — ${me.roleLabel}. Особистий графік, гроші та відгуки доступні в кабінеті співробітника.`
+                : 'Увійдіть акаунтом, якому власник відкрив доступ.'}
+            </p>
+            <div style={{ display: 'flex', gap: 10, marginTop: 18, flexWrap: 'wrap' }}>
+              <Link href="/staff"><button className="btn-primary" style={{ width: 'auto', padding: '12px 24px' }}>Мій кабінет</button></Link>
+              <Link href="/"><button className="mini-btn">На головну</button></Link>
+            </div>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   const upcoming = bookings.filter((b) => b.status === 'active').length;
 
-  const TABS: { id: TabId; label: string; icon: ReactNode; count?: number }[] = [
-    { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={15} />, count: bookings.length },
-    { id: 'clients', label: 'Клієнти', icon: <IconUsers size={15} /> },
-    { id: 'payroll', label: 'Зарплата', icon: <IconWallet size={15} /> },
-    { id: 'inventory', label: 'Склад', icon: <IconBox size={15} /> },
-    { id: 'reviews', label: 'Відгуки', icon: <IconStar size={15} /> },
-    { id: 'barbers', label: 'Майстри', icon: <IconScissors size={15} />, count: barbers.length },
-    { id: 'services', label: 'Прайс', icon: <IconTag size={15} />, count: services.length },
-    { id: 'gallery', label: 'Галерея', icon: <IconImage size={15} />, count: gallery.length },
-    { id: 'settings', label: 'Налаштування', icon: <IconSettings size={15} /> },
+  const ALL_TABS: { id: TabId; label: string; icon: ReactNode; count?: number; perm: string }[] = [
+    { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={15} />, count: bookings.length, perm: 'bookings.view.all' },
+    { id: 'clients', label: 'Клієнти', icon: <IconUsers size={15} />, perm: 'clients.view' },
+    { id: 'payroll', label: 'Зарплата', icon: <IconWallet size={15} />, perm: 'payroll.view.all' },
+    { id: 'inventory', label: 'Склад', icon: <IconBox size={15} />, perm: 'inventory.view' },
+    { id: 'reviews', label: 'Відгуки', icon: <IconStar size={15} />, perm: 'reviews.view.all' },
+    { id: 'barbers', label: 'Майстри', icon: <IconScissors size={15} />, count: barbers.length, perm: 'catalog.manage' },
+    { id: 'services', label: 'Прайс', icon: <IconTag size={15} />, count: services.length, perm: 'catalog.manage' },
+    { id: 'gallery', label: 'Галерея', icon: <IconImage size={15} />, count: gallery.length, perm: 'catalog.manage' },
+    { id: 'staff', label: 'Доступи', icon: <IconUsers size={15} />, perm: 'staff.manage' },
+    { id: 'settings', label: 'Налаштування', icon: <IconSettings size={15} />, perm: 'settings.manage' },
   ];
+
+  const tabs = ALL_TABS.filter((t) => allow(t.perm));
+  const activeTab = tabs.some((t) => t.id === tab) ? tab : tabs[0]?.id;
 
   return (
     <main>
       {toast && (
         <div className="toast">
-          <span style={{ color: 'var(--accent)' }}>
-            <IconBell size={16} />
-          </span>
+          <span style={{ color: 'var(--accent)' }}><IconBell size={16} /></span>
           <span style={{ flex: 1 }}>{toast}</span>
-          <button onClick={() => setToast(null)} aria-label="Закрити">
-            <IconClose size={15} />
-          </button>
+          <button onClick={() => setToast(null)} aria-label="Закрити"><IconClose size={15} /></button>
         </div>
       )}
 
@@ -185,28 +229,29 @@ export default function AdminPage() {
           <div>
             <h1 className="admin-title">Панель керування</h1>
             <div className="admin-subtitle">
-              {session?.user?.email} · {upcoming} запланованих візитів
+              {me.email} · {me.roleLabel}
+              {allow('bookings.view.all') ? ` · ${upcoming} запланованих візитів` : ''}
               {pendingClosure > 0 ? ` · ${pendingClosure} не закрито` : ''}
             </div>
           </div>
-          <label className="option-row" style={{ padding: '10px 14px' }}>
-            <input
-              type="checkbox"
-              checked={soundEnabled}
-              onChange={(e) => {
-                setSoundEnabled(e.target.checked);
-                localStorage.setItem('admin_sound_enabled', String(e.target.checked));
-              }}
-            />
-            <div className="option-title" style={{ fontSize: 13 }}>
-              Звук нових записів
-            </div>
-          </label>
+          {allow('bookings.view.all') && (
+            <label className="option-row" style={{ padding: '10px 14px' }}>
+              <input
+                type="checkbox"
+                checked={soundEnabled}
+                onChange={(e) => {
+                  setSoundEnabled(e.target.checked);
+                  localStorage.setItem('admin_sound_enabled', String(e.target.checked));
+                }}
+              />
+              <div className="option-title" style={{ fontSize: 13 }}>Звук нових записів</div>
+            </label>
+          )}
         </div>
 
         <div className="admin-tabs">
-          {TABS.map((t) => (
-            <button key={t.id} className={`admin-tab ${tab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
+          {tabs.map((t) => (
+            <button key={t.id} className={`admin-tab ${activeTab === t.id ? 'active' : ''}`} onClick={() => setTab(t.id)}>
               {t.icon}
               {t.label}
               {t.count !== undefined && <span className="admin-tab-count">{t.count}</span>}
@@ -214,19 +259,20 @@ export default function AdminPage() {
           ))}
         </div>
 
-        {tab === 'bookings' && (
+        {activeTab === 'bookings' && (
           <BookingsTab bookings={bookings} barbers={barbers} pendingClosure={pendingClosure} onRefresh={loadBookings} />
         )}
-        {tab === 'clients' && <ClientsTab barbers={barbers} />}
-        {tab === 'payroll' && <PayrollTab barbers={barbers} />}
-        {tab === 'inventory' && <InventoryTab services={services} />}
-        {tab === 'reviews' && <ReviewsTab />}
-        {tab === 'barbers' && <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />}
-        {tab === 'services' && (
+        {activeTab === 'clients' && <ClientsTab barbers={barbers} />}
+        {activeTab === 'payroll' && <PayrollTab barbers={barbers} />}
+        {activeTab === 'inventory' && <InventoryTab services={services} />}
+        {activeTab === 'reviews' && <ReviewsTab />}
+        {activeTab === 'barbers' && <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />}
+        {activeTab === 'services' && (
           <ServicesTab services={services} setServices={setServices} barbers={barbers} onSaved={loadCatalog} />
         )}
-        {tab === 'gallery' && <GalleryTab gallery={gallery} onChanged={loadCatalog} />}
-        {tab === 'settings' && (
+        {activeTab === 'gallery' && <GalleryTab gallery={gallery} onChanged={loadCatalog} />}
+        {activeTab === 'staff' && <StaffTab barbers={barbers} />}
+        {activeTab === 'settings' && (
           <SettingsTab
             settings={settings}
             setSettings={setSettings}

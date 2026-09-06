@@ -38,6 +38,18 @@ const DDL = `
   );
   CREATE INDEX IF NOT EXISTS idx_payroll_entries ON payroll_entries (barber_id, date);
 
+  /* ─── Доступи співробітників ─── */
+  CREATE TABLE IF NOT EXISTS staff (
+    id SERIAL PRIMARY KEY,
+    email TEXT UNIQUE NOT NULL,
+    name TEXT,
+    role TEXT NOT NULL DEFAULT 'master',
+    barber_id TEXT,
+    active BOOLEAN DEFAULT true,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_staff_barber ON staff (barber_id);
+
   /* ─── CRM: картка клієнта ─── */
   CREATE TABLE IF NOT EXISTS clients (
     email TEXT PRIMARY KEY,

@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import sharp from "sharp";
-
-const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
+import { requirePerm } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
+    if (!(await requirePerm('catalog.manage'))) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 

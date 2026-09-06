@@ -1,14 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import pool from "@/lib/db";
+import { requirePerm } from "@/lib/auth";
 
-const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
+    if (!(await requirePerm('catalog.manage'))) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -31,8 +29,7 @@ export async function POST(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
+    if (!(await requirePerm('catalog.manage'))) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
