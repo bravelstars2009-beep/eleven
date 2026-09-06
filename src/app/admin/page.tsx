@@ -12,6 +12,7 @@ import { FinanceTab } from '@/components/admin/FinanceTab';
 import { InventoryTab } from '@/components/admin/InventoryTab';
 import { SalesTab } from '@/components/admin/SalesTab';
 import { LoyaltyTab } from '@/components/admin/LoyaltyTab';
+import { AnalyticsTab } from '@/components/admin/AnalyticsTab';
 import { ReviewsTab } from '@/components/admin/ReviewsTab';
 import { BarbersTab } from '@/components/admin/BarbersTab';
 import { ScheduleTab } from '@/components/admin/ScheduleTab';
@@ -22,7 +23,7 @@ import { StaffTab } from '@/components/admin/StaffTab';
 import {
   IconGrid, IconCoins, IconCalendar, IconUsers, IconWallet, IconBox, IconStar,
   IconScissors, IconTag, IconImage, IconSettings, IconClose, IconBell,
-  IconAlert, IconRefresh,
+  IconAlert, IconRefresh, IconChart,
 } from '@/components/Icons';
 
 const DEFAULT_SETTINGS = {
@@ -41,6 +42,7 @@ const PAGES: Record<string, { title: string; subtitle: string }> = {
   inventory: { title: 'Склад', subtitle: 'Залишки, технологічні карти й рух товару' },
   sales: { title: 'Продажі', subtitle: 'Товар клієнтам: списання зі складу і гроші в касу' },
   loyalty: { title: 'Лояльність', subtitle: 'Депозити, сертифікати, абонементи та знижки' },
+  analytics: { title: 'Аналітика', subtitle: 'Що приносить гроші, а що ні' },
   reviews: { title: 'Відгуки', subtitle: 'Оцінки клієнтів і рейтинг майстрів' },
   barbers: { title: 'Майстри', subtitle: 'Грейди, ставки та загальний графік' },
   schedule: { title: 'Табель', subtitle: 'Графік змін по днях — його читає форма запису' },
@@ -218,6 +220,7 @@ export default function AdminPage() {
       label: 'Робота',
       items: [
         { id: 'dashboard', label: 'Огляд', icon: <IconGrid size={17} />, perm: '*' },
+        { id: 'analytics', label: 'Аналітика', icon: <IconChart size={17} />, perm: 'finance.view' },
         { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={17} />, perm: 'bookings.view.all', count: upcoming, alert: pendingClosure > 0 },
         { id: 'clients', label: 'Клієнти', icon: <IconUsers size={17} />, perm: 'clients.view' },
       ],
@@ -273,6 +276,7 @@ export default function AdminPage() {
     inventory: <InventoryTab services={services} />,
     sales: <SalesTab barbers={barbers} />,
     loyalty: <LoyaltyTab services={services} />,
+    analytics: <AnalyticsTab />,
     reviews: <ReviewsTab />,
     barbers: <BarbersTab barbers={barbers} setBarbers={setBarbers} onSaved={loadCatalog} />,
     schedule: <ScheduleTab />,
