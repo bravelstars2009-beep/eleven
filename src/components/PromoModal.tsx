@@ -1,5 +1,6 @@
 "use client";
 import React, { useState } from "react";
+import { IconScissors } from "@/components/Icons";
 
 export function PromoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () => void }) {
   const [activeStep, setActiveStep] = useState<"video" | "branding">("video");
@@ -119,7 +120,7 @@ export function PromoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
                     transition: "transform 0.2s",
                   }}
                 >
-                  ⚡ ПЕРЕЙТИ ДО БРЕНДИНГУ ELEVEN →
+                  ПЕРЕЙТИ ДО БРЕНДИНГУ ELEVEN
                 </button>
               </div>
             </div>
@@ -149,12 +150,12 @@ export function PromoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
-                  fontSize: "36px",
+                  color: "#E5C158",
                   marginBottom: "24px",
                   boxShadow: "0 0 40px rgba(229, 193, 88, 0.3)",
                 }}
               >
-                ✂️
+                <IconScissors size={34} />
               </div>
               <h2 style={{ fontFamily: "var(--font-serif)", fontSize: "32px", color: "#FFF8ED", marginBottom: "12px" }}>
                 Eleven Barbershop
@@ -180,7 +181,7 @@ export function PromoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
                     cursor: "pointer",
                   }}
                 >
-                  📅 ЗАБРОНЮВАТИ ВІЗИТ ЗАРАЗ
+                  ЗАБРОНЮВАТИ ВІЗИТ ЗАРАЗ
                 </button>
                 <button
                   onClick={() => setActiveStep("video")}
@@ -194,7 +195,7 @@ export function PromoModal({ isOpen, onClose }: { isOpen: boolean; onClose: () =
                     cursor: "pointer",
                   }}
                 >
-                  ↩ Дивитись відео знову
+                  Дивитись відео знову
                 </button>
               </div>
             </div>

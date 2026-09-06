@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
 import { addDays, format, isBefore, startOfToday, parse } from 'date-fns';
+import { ensureSchema } from '@/lib/schema';
+import { upsertClient } from '@/lib/crm';
+import { sendBookingConfirmation } from '@/lib/notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -142,9 +145,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Запись открыта только на 14 дней вперед' }, { status: 400 });
     }
 
-    const tgCheck = await db.query(`SELECT telegramId FROM telegram_links WHERE email = $1`, [customerEmail]);
+    const tgCheck = await db.query(`SELECT telegramId, phone FROM telegram_links WHERE email = $1`, [customerEmail]);
     if (tgCheck.rows.length === 0) {
-      return NextResponse.json({ error: 'Пожалуйста, подтвердите аккаунт через Telegram.' }, { status: 403 });
+      return NextResponse.json({ error: 'Будь ласка, підтвердіть акаунт через Telegram.' }, { status: 403 });
+    }
+
+    await ensureSchema();
+
+    const blacklist = await db.query(`SELECT blacklisted FROM clients WHERE email = $1`, [customerEmail]);
+    if (blacklist.rows[0]?.blacklisted) {
+      return NextResponse.json(
+        { error: 'Онлайн-запис для вашого акаунта закрито. Зателефонуйте, будь ласка, адміністратору.' },
+        { status: 403 }
+      );
     }
 
     const activeBookingsRes = await db.query(`SELECT count(*) as count FROM bookings WHERE customerEmail = $1 AND status = 'active' AND date >= $2`, [customerEmail, format(today, 'yyyy-MM-dd')]);
@@ -188,16 +201,26 @@ export async function POST(request: Request) {
       [barberId, date, timeSlot, customerName, customerEmail, ipAddress, serviceId, serviceName, servicePrice, duration, endTimeStr]
     );
 
-    // Send Web Push Notification to Admins
+    const bookingId = insertRes.rows[0].id;
+
+    // Картка клієнта в CRM
+    await upsertClient(customerEmail, customerName, tgCheck.rows[0]?.phone).catch((e) =>
+      console.error('CRM upsert failed:', e)
+    );
+
+    // Підтвердження клієнту в Telegram
+    sendBookingConfirmation(bookingId).catch((e) => console.error('TG confirmation failed:', e));
+
+    // Web Push адміністраторам
     import('@/lib/push').then(({ sendPushToAdmins }) => {
       sendPushToAdmins({
-        title: 'Новий запис!',
-        body: `${customerName} записався(лась) на ${date} о ${timeSlot} до майстра ID: ${barberId}. Послуга: ${serviceName || 'Стрижка'}`,
+        title: 'Новий запис',
+        body: `${customerName} — ${date} о ${timeSlot}. Послуга: ${serviceName || 'Стрижка'}`,
         url: '/admin'
       }, barberId);
     }).catch(e => console.error("Failed to load push module:", e));
 
-    return NextResponse.json({ success: true, bookingId: insertRes.rows[0].id });
+    return NextResponse.json({ success: true, bookingId });
   } catch (error) {
     console.error('Booking Error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });

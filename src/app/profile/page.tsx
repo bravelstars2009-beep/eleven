@@ -3,10 +3,19 @@ import { useSession, signOut } from "next-auth/react";
 import { useEffect, useState } from "react";
 import { redirect } from "next/navigation";
 import Link from "next/link";
+import { IconImage, IconClock } from "@/components/Icons";
+
+const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
+  active: { text: 'Заплановано', cls: 'info' },
+  completed: { text: 'Виконано', cls: 'ok' },
+  no_show: { text: 'Не відбувся', cls: 'danger' },
+  cancelled: { text: 'Скасовано', cls: 'muted' },
+};
 
 export default function ProfilePage() {
   const { data: session, status } = useSession();
   const [bookings, setBookings] = useState<any[]>([]);
+  const [stats, setStats] = useState({ visits: 0, spent: 0, upcoming: 0 });
   const [loading, setLoading] = useState(true);
   const [customAvatar, setCustomAvatar] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -71,6 +80,7 @@ export default function ProfilePage() {
         .then(res => res.json())
         .then(data => {
           setBookings(data.bookings || []);
+          if (data.stats) setStats(data.stats);
           setLoading(false);
         })
         .catch(() => setLoading(false));
@@ -127,11 +137,11 @@ export default function ProfilePage() {
                   <img src={displayAvatar} alt="Avatar" style={{ width: '80px', height: '80px', borderRadius: '50%', objectFit: 'cover' }} />
                 )}
                 <label style={{
-                  position: 'absolute', bottom: 0, right: -10, background: 'var(--bg-light)', color: 'var(--text-dark)',
+                  position: 'absolute', bottom: 0, right: -10, background: 'var(--accent)', color: 'var(--on-accent)',
                   width: '28px', height: '28px', borderRadius: '50%', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  cursor: 'pointer', fontSize: '14px', border: '2px solid var(--bg-dark)', opacity: uploading ? 0.5 : 1
-                }}>
-                  {uploading ? '⏳' : '📷'}
+                  cursor: 'pointer', border: '2px solid var(--bg-base)', opacity: uploading ? 0.5 : 1
+                }} title={uploading ? 'Завантаження…' : 'Змінити фото'}>
+                  {uploading ? <IconClock size={14} /> : <IconImage size={14} />}
                   <input type="file" accept="image/*" style={{ display: 'none' }} onChange={handleAvatarUpload} disabled={uploading} />
                 </label>
               </div>
@@ -174,9 +184,9 @@ export default function ProfilePage() {
                         transition: 'all 0.3s'
                       }}
                     >
-                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>🌙</div>
+                      <div style={{ height: '26px', borderRadius: '8px', marginBottom: '10px', background: 'linear-gradient(135deg, #0B0B0C, #D4AF57)' }} />
                       <div style={{ fontSize: '13px', fontWeight: '700', marginBottom: '4px' }}>Класична</div>
-                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Темна ніч</div>
+                      <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Графіт і латунь</div>
                     </div>
                     
                     <div 
@@ -192,7 +202,7 @@ export default function ProfilePage() {
                         transition: 'all 0.3s'
                       }}
                     >
-                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>🪵</div>
+                      <div style={{ height: '26px', borderRadius: '8px', marginBottom: '10px', background: 'linear-gradient(135deg, #0C0907, #D9A441)' }} />
                       <div style={{ fontSize: '13px', fontWeight: '700', marginBottom: '4px' }}>Темне дерево</div>
                       <div style={{ fontSize: '11px', color: '#BFAEA4' }}>Благородне дерево</div>
                     </div>
@@ -211,7 +221,7 @@ export default function ProfilePage() {
                         boxShadow: theme === 'warm-luxury' ? '0 0 20px rgba(229,193,88,0.2)' : 'none'
                       }}
                     >
-                      <div style={{ fontSize: '24px', marginBottom: '6px' }}>✨</div>
+                      <div style={{ height: '26px', borderRadius: '8px', marginBottom: '10px', background: 'linear-gradient(135deg, #100C09, #E5C158)' }} />
                       <div style={{ fontSize: '13px', fontWeight: '700', color: '#E5C158', marginBottom: '4px' }}>Тепла Caramel</div>
                       <div style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Преміальна атмосфера</div>
                     </div>
@@ -236,23 +246,51 @@ export default function ProfilePage() {
 
           {/* Bookings */}
           <div>
-            <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '28px', marginBottom: '32px' }}>Твої записи</h3>
+            <h3 style={{ fontFamily: 'var(--font-serif)', fontSize: '28px', marginBottom: '24px' }}>Твої візити</h3>
+
+            {stats.visits > 0 && (
+              <div className="stat-grid" style={{ marginBottom: '28px' }}>
+                <div className="stat">
+                  <div className="stat-label">Візитів</div>
+                  <div className="stat-value">{stats.visits}</div>
+                </div>
+                <div className="stat">
+                  <div className="stat-label">Витрачено</div>
+                  <div className="stat-value accent">{Math.round(stats.spent).toLocaleString('uk-UA')} грн</div>
+                </div>
+              </div>
+            )}
+
             {bookings.length === 0 ? (
-              <div style={{ color: 'var(--text-secondary)' }}>
-                У вас ще немає активних записів. <br/><br/>
-                <Link href="/" style={{ color: 'var(--text-primary)', textDecoration: 'underline' }}>Записатися зараз</Link>
+              <div className="empty-state">
+                У вас ще немає записів.
+                <br />
+                <br />
+                <Link href="/" style={{ color: 'var(--accent-strong)' }}>Записатися зараз</Link>
               </div>
             ) : (
-              bookings.map((b: any) => (
-                <div key={b.id} style={{ paddingBottom: '24px', marginBottom: '24px', borderBottom: '1px solid var(--border-dark)' }}>
-                  <div style={{ fontSize: '20px', fontFamily: 'var(--font-serif)', marginBottom: '8px' }}>
-                    {new Date(b.date).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })} о {b.time_slot}
+              bookings.map((b: any) => {
+                const label = STATUS_LABEL[b.status] || STATUS_LABEL.active;
+                return (
+                  <div key={b.id} className="booking-item">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '12px', alignItems: 'flex-start' }}>
+                      <div className="booking-item-date">
+                        {new Date(b.date).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })} о {b.timeSlot}
+                      </div>
+                      <span className={`badge ${label.cls}`}>{label.text}</span>
+                    </div>
+                    <div className="booking-item-barber" style={{ marginBottom: '8px' }}>
+                      {b.serviceName}
+                      {b.barberName ? ` · ${b.barberName}` : ''}
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                      <span className="chip">Талон #{b.id}</span>
+                      {b.servicePrice && <span className="chip accent">{b.servicePrice}</span>}
+                      {b.rating && <span className="chip accent">Ваша оцінка: {b.rating}</span>}
+                    </div>
                   </div>
-                  <div style={{ fontSize: '12px', color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '2px' }}>
-                    Майстер: {b.barber_id}
-                  </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>

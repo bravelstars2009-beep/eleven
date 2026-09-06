@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
+import { IconClock } from "@/components/Icons";
 
 interface Service {
   id: number;
@@ -49,10 +50,10 @@ const DEFAULT_SERVICES: Service[] = [
 ];
 
 const CATEGORIES = [
-  { id: "premium", title: "🏆 ПРЕМІУМ ТА КОМПЛЕКСИ", subtitle: "Повний релакс та королівський догляд" },
-  { id: "haircuts", title: "✂️ СТРИЖКИ ЧОЛОВІЧІ", subtitle: "Бездоганна техніка та сучасні форми" },
-  { id: "beard", title: "🧔 БОРОДА + ГОЛІННЯ", subtitle: "Традиції небезпечної бритви та моделювання" },
-  { id: "additional", title: "⚡ ДОДАТКОВІ ПОСЛУГИ", subtitle: "Деталі, що формують завершений образ" }
+  { id: "premium", title: "ПРЕМІУМ ТА КОМПЛЕКСИ", subtitle: "Повний релакс та королівський догляд" },
+  { id: "haircuts", title: "СТРИЖКИ ЧОЛОВІЧІ", subtitle: "Бездоганна техніка та сучасні форми" },
+  { id: "beard", title: "БОРОДА ТА ГОЛІННЯ", subtitle: "Традиції небезпечної бритви та моделювання" },
+  { id: "additional", title: "ДОДАТКОВІ ПОСЛУГИ", subtitle: "Деталі, що формують завершений образ" }
 ];
 
 export default function PricePage() {
@@ -164,7 +165,7 @@ export default function PricePage() {
             overflowX: "auto"
           }}>
             {[
-              { id: "all", label: "✨ Весь прайс" },
+              { id: "all", label: "Весь прайс" },
               ...CATEGORIES.map(c => ({ id: c.id, label: c.title }))
             ].map(cat => {
               const isActive = selectedCategory === cat.id;
@@ -255,38 +256,27 @@ export default function PricePage() {
                       </div>
 
                       {/* Middle: Duration Badge */}
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                        <span style={{
-                          fontSize: '12px',
-                          fontWeight: 600,
-                          background: 'rgba(229, 193, 88, 0.12)',
-                          color: '#E5C158',
-                          padding: '6px 12px',
-                          borderRadius: '20px',
-                          border: '1px solid rgba(229, 193, 88, 0.3)'
-                        }}>
-                          ⏱ {s.duration || 60} хв
-                        </span>
-                      </div>
+                      <span className="chip accent">
+                        <IconClock size={12} /> {s.duration || 60} хв
+                      </span>
 
                       {/* Right: Price + Booking Button */}
                       <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-                        <div style={{ fontFamily: 'var(--font-serif)', fontSize: '22px', fontWeight: 700, color: 'var(--text-primary)', minWidth: '120px', textAlign: 'right' }}>
+                        <div style={{ fontFamily: 'var(--font-serif)', fontSize: '22px', fontWeight: 700, color: 'var(--accent-strong)', minWidth: '120px', textAlign: 'right' }}>
                           {s.price}
                         </div>
                         <Link
                           href="/#booking"
                           style={{
                             textDecoration: 'none',
-                            padding: '10px 20px',
+                            padding: '11px 22px',
                             borderRadius: '30px',
-                            background: 'var(--text-primary)',
-                            color: 'var(--bg-dark)',
+                            background: 'linear-gradient(135deg, var(--accent-strong), var(--accent))',
+                            color: 'var(--on-accent)',
                             fontSize: '13px',
                             fontWeight: 700,
                             letterSpacing: '0.5px',
-                            boxShadow: '0 4px 15px rgba(0,0,0,0.2)',
-                            transition: 'all 0.2s',
+                            boxShadow: '0 4px 15px rgba(0,0,0,0.3)',
                             whiteSpace: 'nowrap'
                           }}
                         >

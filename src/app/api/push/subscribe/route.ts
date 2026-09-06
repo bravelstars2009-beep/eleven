@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import pool from "@/lib/db";
 import { getServerSession } from "next-auth/next";
+import { isAdminEmail } from "@/lib/auth";
 
 export async function POST(req: Request) {
   try {
@@ -9,8 +10,9 @@ export async function POST(req: Request) {
     const body = await req.json();
     const { subscription, role } = body;
 
-    // role is either 'admin' or 'client'
-    const finalRole = role || 'client';
+    // Роль 'admin' дає доступ до сповіщень з даними всіх клієнтів,
+    // тому вона визначається сесією, а не тим, що прислав браузер.
+    const finalRole = role === 'admin' && isAdminEmail(session?.user?.email) ? 'admin' : 'client';
 
     if (!subscription || !subscription.endpoint) {
       return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });

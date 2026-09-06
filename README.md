@@ -1,36 +1,81 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Eleven Barbershop
 
-## Getting Started
+Сайт барбершопу з онлайн-записом і повноцінним бек-офісом: CRM, зарплати, склад
+з технологічними картами та автоматизація комунікації через Telegram.
 
-First, run the development server:
+Стек: Next.js 16 (App Router), React 19, PostgreSQL (Neon), NextAuth (Google), Web Push.
+
+## Запуск
 
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Відкрийте http://localhost:3000
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Змінні оточення
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+| Змінна | Обовʼязкова | Призначення |
+| --- | --- | --- |
+| `DATABASE_URL` | так | Рядок підключення до PostgreSQL |
+| `NEXTAUTH_SECRET` | так | Секрет сесій NextAuth |
+| `NEXTAUTH_URL` | так | Базова адреса сайту |
+| `ADMIN_EMAILS` | ні | Пошти адміністраторів через кому |
+| `TELEGRAM_BOT_TOKEN` | ні | Токен бота; без нього береться вбудований |
+| `TELEGRAM_BOT_USERNAME` | ні | Юзернейм бота для посилань верифікації |
+| `CRON_SECRET` | ні | Якщо задано, `/api/cron/notifications` вимагає `?key=` |
+| `SALON_TIMEZONE` | ні | Часовий пояс салону, типово `Europe/Kyiv` |
+| `REMINDER_LEAD_MINUTES` | ні | За скільки хвилин нагадувати, типово `120` |
+| `REVIEW_DELAY_MINUTES` | ні | Через скільки хвилин просити оцінку, типово `60` |
+| `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY` | ні | Ключі Web Push |
 
-## Learn More
+## Бек-офіс (`/admin`)
 
-To learn more about Next.js, take a look at the following resources:
+**Журнал** — усі записи. Кнопка «Провести» відкриває закриття візиту: фактичний
+чек, коригування витрати матеріалів за техкартою і одразу видно розрахунок
+зарплати. Статуси: заплановано / виконано / не прийшов / скасовано.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+**Клієнти** — картка клієнта: історія візитів, LTV, середній чек, відсоток
+неявок, довільні мітки («еспресо без цукру», «алергія на ментол»), нотатки,
+стоп-лист і збережені формули фарбування з точними грамами, оксидом та витримкою.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+**Зарплата** — грейди майстрів (молодший 35%, барбер 40%, топ 45%, амбасадор 50%).
+Собівартість витратників спершу знімається з чека, і лише від залишку рахується
+відсоток: `1200 − 50 = 1150 × 45% = 517,50 грн`. Експорт у CSV.
 
-## Deploy on Vercel
+**Склад** — номенклатура з критичним мінімумом і собівартістю, технологічні карти
+(«Королівське гоління» = 1 лезо + 15 мл гелю + 5 г крему), авто-списання при
+статусі «Виконано», журнал руху товару та алерти «Пора замовляти».
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+**Відгуки** — оцінки, зібрані ботом, середній бал і рейтинг майстрів.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Наповнити склад демо-даними
+
+Відкрийте `/admin` (щоб створилися таблиці), потім:
+
+```bash
+node seed-inventory.js
+```
+
+## Автоматизація в Telegram
+
+Бот надсилає підтвердження після запису, нагадування за дві години з адресою і
+точкою на карті, а через годину після візиту — запит оцінки від 1 до 5 з кнопками
+та можливістю залишити коментар. Оцінка 3 і нижче одразу летить адміністрації.
+
+Розсилки запускає планувальник. Налаштуйте виклик кожні 15–30 хвилин:
+
+```
+GET https://<ваш-домен>/api/cron/notifications?key=<CRON_SECRET>
+```
+
+Повторні виклики безпечні — кожне повідомлення надсилається рівно один раз
+(унікальний індекс у `notification_log`).
+
+Координати для карти задаються в `/admin` → Налаштування → Геолокація.
+
+## Деплой
+
+Дивіться [DEPLOYMENT.md](DEPLOYMENT.md) — `git push` у GitHub автоматично
+запускає збірку на Render.

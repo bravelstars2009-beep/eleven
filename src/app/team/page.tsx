@@ -24,7 +24,7 @@ export default async function TeamPage() {
 
       <div className="wave-container">
         <svg viewBox="0 0 2880 100" preserveAspectRatio="none" className="animated-wave" shapeRendering="geometricPrecision">
-          <path fill="#ffffff" d="M0,50 C240,100 480,100 720,50 C960,0 1200,0 1440,50 C1680,100 1920,100 2160,50 C2400,0 2640,0 2880,50 L2880,100 L0,100 Z"></path>
+          <path d="M0,50 C240,100 480,100 720,50 C960,0 1200,0 1440,50 C1680,100 1920,100 2160,50 C2400,0 2640,0 2880,50 L2880,100 L0,100 Z"></path>
         </svg>
       </div>
 
@@ -39,13 +39,13 @@ export default async function TeamPage() {
                     {b.image_base64 ? (
                       <img src={b.image_base64} className="barber-image" alt={b.name} />
                     ) : (
-                      <div className="barber-image" style={{ background: '#ddd', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                        <span style={{ fontSize: '30px', color: '#888' }}>?</span>
+                      <div className="barber-image" style={{ background: 'var(--surface-3)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <span style={{ fontSize: '30px', color: 'var(--ink-faint)' }}>?</span>
                       </div>
                     )}
                   </div>
-                  <div className="barber-name" style={isLilya ? { color: '#E5C158', fontWeight: 600 } : {}}>
-                    {isLilya ? '★ ' : ''}{b.name}
+                  <div className="barber-name" style={isLilya ? { color: 'var(--accent-strong)', fontWeight: 600 } : {}}>
+                    {b.name}
                   </div>
                   <div className="barber-role">{b.title}</div>
                 </div>

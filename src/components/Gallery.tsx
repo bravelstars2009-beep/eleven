@@ -48,9 +48,9 @@ export function Gallery() {
             overflowX: "auto"
           }}>
             {[
-              { id: "all", label: `✨ Усі матеріали (${galleryItems.length})` },
-              { id: "image", label: "📸 Фотографії" },
-              { id: "video", label: "🎬 Reels Відео" }
+              { id: "all", label: `Усі матеріали (${galleryItems.length})` },
+              { id: "image", label: "Фотографії" },
+              { id: "video", label: "Reels відео" }
             ].map((tab) => {
               const isActive = filter === tab.id;
               return (
@@ -158,7 +158,7 @@ export function Gallery() {
                       border: "1px solid rgba(255,255,255,0.2)",
                     }}
                   >
-                    ▶ REELS
+                    REELS
                   </div>
                 </div>
               )}

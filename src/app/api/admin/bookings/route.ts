@@ -1,69 +1,205 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import pool from "@/lib/db";
+import { NextRequest, NextResponse } from 'next/server';
+import pool from '@/lib/db';
+import { ensureSchema } from '@/lib/schema';
+import { requireAdmin } from '@/lib/auth';
+import { REVENUE_SQL } from '@/lib/crm';
+import { calcPayout, parsePrice, toNumber, round2, formatUAH } from '@/lib/money';
+import { writeOffBooking, revertWriteOff, getRecipe, alertLowStock } from '@/lib/inventory';
+import { notifyClient, escapeHtml } from '@/lib/telegram';
 
-const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
 export const dynamic = 'force-dynamic';
 
+const VALID_STATUSES = ['active', 'completed', 'no_show', 'cancelled'];
+
 export async function GET(req: NextRequest) {
+  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-
-    // Очищаємо всі записи, дата яких вже минула (мінімум 1 день прострочки)
-    await pool.query(`DELETE FROM bookings WHERE date < to_char(CURRENT_TIMESTAMP - INTERVAL '1 day', 'YYYY-MM-DD')`);
-
+    await ensureSchema();
     const { searchParams } = new URL(req.url);
     const barberId = searchParams.get('barberId');
+    const status = searchParams.get('status');
 
-    let query = `
-      SELECT b.*, t.phone as customerPhone 
-      FROM bookings b 
-      LEFT JOIN telegram_links t ON b.customerEmail = t.email 
-      ORDER BY b.id DESC LIMIT 100
-    `;
-    let params: any[] = [];
+    const conditions: string[] = [];
+    const params: any[] = [];
 
     if (barberId && barberId !== 'all') {
-      query = `
-        SELECT b.*, t.phone as customerPhone 
-        FROM bookings b 
-        LEFT JOIN telegram_links t ON b.customerEmail = t.email 
-        WHERE b.barberId = $1 
-        ORDER BY b.id DESC LIMIT 100
-      `;
-      params = [barberId];
+      params.push(barberId);
+      conditions.push(`b.barberId = $${params.length}`);
+    }
+    if (status && status !== 'all') {
+      params.push(status);
+      conditions.push(`b.status = $${params.length}`);
     }
 
-    const result = await pool.query(query, params);
-    return NextResponse.json({ bookings: result.rows });
+    const where = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+
+    const { rows } = await pool.query(
+      `SELECT b.*, t.phone AS customerPhone,
+              ${REVENUE_SQL} AS revenue,
+              br.name AS barber_name, br.commission_rate, br.deduct_materials, br.grade,
+              c.tags AS client_tags, c.blacklisted,
+              r.rating
+       FROM bookings b
+       LEFT JOIN telegram_links t ON b.customerEmail = t.email
+       LEFT JOIN barbers br ON br.id::text = b.barberId
+       LEFT JOIN clients c ON c.email = b.customerEmail
+       LEFT JOIN reviews r ON r.booking_id = b.id
+       ${where}
+       ORDER BY b.date DESC, b.timeSlot DESC, b.id DESC
+       LIMIT 200`,
+      params
+    );
+
+    const bookings = rows.map((b) => ({
+      ...b,
+      revenue: round2(toNumber(b.revenue)),
+      materialCost: round2(toNumber(b.material_cost)),
+      payout: b.payout_amount === null || b.payout_amount === undefined ? null : round2(toNumber(b.payout_amount)),
+      commissionRate: toNumber(b.commission_rate, 35),
+      deductMaterials: b.deduct_materials !== false,
+      clientTags: String(b.client_tags || '').split(',').map((t: string) => t.trim()).filter(Boolean),
+    }));
+
+    // Скільки минулих візитів досі не закрито — їх треба провести, щоб порахувалась зарплата
+    const { rows: pending } = await pool.query(
+      `SELECT COUNT(*) AS n FROM bookings
+       WHERE status = 'active' AND date < to_char(CURRENT_DATE, 'YYYY-MM-DD')`
+    );
+
+    return NextResponse.json({ bookings, pendingClosure: Number(pending[0]?.n) || 0 });
   } catch (error) {
-    return NextResponse.json({ error: "Failed to fetch bookings" }, { status: 500 });
+    console.error('Bookings GET error:', error);
+    return NextResponse.json({ error: 'Не вдалося завантажити записи' }, { status: 500 });
+  }
+}
+
+/** Зміна статусу візиту: тут відбувається списання зі складу і нарахування зарплати. */
+export async function PATCH(req: NextRequest) {
+  const admin = await requireAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    await ensureSchema();
+    const { id, status, finalPrice, note, consumption } = await req.json();
+
+    if (!id || !VALID_STATUSES.includes(status)) {
+      return NextResponse.json({ error: 'Невірний статус' }, { status: 400 });
+    }
+
+    const { rows } = await pool.query(
+      `SELECT b.*, br.commission_rate, br.deduct_materials, br.name AS barber_name
+       FROM bookings b LEFT JOIN barbers br ON br.id::text = b.barberId
+       WHERE b.id = $1`,
+      [id]
+    );
+    const booking = rows[0];
+    if (!booking) return NextResponse.json({ error: 'Запис не знайдено' }, { status: 404 });
+
+    // Повертаємо матеріали на склад, якщо візит більше не вважається виконаним
+    if (booking.status === 'completed' && status !== 'completed') {
+      await revertWriteOff(Number(id), admin);
+      await pool.query(
+        `UPDATE bookings SET payout_amount = NULL, payout_rate = NULL, completed_at = NULL WHERE id = $1`,
+        [id]
+      );
+    }
+
+    let response: any = { success: true, status };
+
+    if (status === 'completed') {
+      const revenue = finalPrice !== undefined && finalPrice !== null && finalPrice !== ''
+        ? toNumber(finalPrice)
+        : parsePrice(booking.serviceprice);
+
+      const writeOff = await writeOffBooking(Number(id), consumption, admin);
+      const materialCost = writeOff.skipped ? toNumber(booking.material_cost) : writeOff.materialCost;
+
+      const rate = toNumber(booking.commission_rate, 35);
+      const payout = calcPayout({
+        revenue,
+        materialCost,
+        rate,
+        deductMaterials: booking.deduct_materials !== false,
+      });
+
+      await pool.query(
+        `UPDATE bookings
+         SET status = 'completed', final_price = $1, material_cost = $2,
+             payout_amount = $3, payout_rate = $4, completed_at = CURRENT_TIMESTAMP, admin_note = COALESCE($5, admin_note)
+         WHERE id = $6`,
+        [payout.revenue, materialCost, payout.payout, rate, note ?? null, id]
+      );
+
+      await alertLowStock();
+
+      response = { success: true, status, payout, writtenOff: writeOff.lines };
+    } else {
+      await pool.query(`UPDATE bookings SET status = $1, admin_note = COALESCE($2, admin_note) WHERE id = $3`, [
+        status,
+        note ?? null,
+        id,
+      ]);
+
+      if (status === 'cancelled' && booking.status === 'active') {
+        await notifyClient(
+          booking.customeremail,
+          `<b>Ваш візит скасовано</b>\n\n${escapeHtml(booking.date)} о ${escapeHtml(booking.timeslot)}\n` +
+            `${escapeHtml(booking.servicename || 'Послуга')}\n\n` +
+            `Якщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
+        ).catch(() => {});
+      }
+    }
+
+    return NextResponse.json(response);
+  } catch (error) {
+    console.error('Bookings PATCH error:', error);
+    return NextResponse.json({ error: 'Не вдалося змінити статус' }, { status: 500 });
+  }
+}
+
+/** Попередній перегляд техкарти перед закриттям візиту. */
+export async function PUT(req: NextRequest) {
+  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  try {
+    await ensureSchema();
+    const { id } = await req.json();
+    const { rows } = await pool.query(`SELECT serviceId, servicePrice FROM bookings WHERE id = $1`, [id]);
+    if (!rows.length) return NextResponse.json({ error: 'Запис не знайдено' }, { status: 404 });
+
+    const lines = rows[0].serviceid ? await getRecipe(rows[0].serviceid) : [];
+    const cost = round2(lines.reduce((s, l) => s + l.qty * l.cost_per_unit, 0));
+
+    return NextResponse.json({
+      lines,
+      cost,
+      costLabel: formatUAH(cost),
+      suggestedPrice: parsePrice(rows[0].serviceprice),
+    });
+  } catch (error) {
+    console.error('Bookings PUT error:', error);
+    return NextResponse.json({ error: 'Не вдалося завантажити техкарту' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  const admin = await requireAdmin();
+  if (!admin) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+    await ensureSchema();
+    const id = new URL(req.url).searchParams.get('id');
+    if (!id) return NextResponse.json({ error: 'Missing ID' }, { status: 400 });
 
-    const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
-
-    if (!id) {
-      return NextResponse.json({ error: "Missing ID" }, { status: 400 });
-    }
-
-    // Instead of completely deleting, we can update status to 'cancelled' or delete it.
-    // User requested "delete button so there is no trash". We will DELETE it.
+    // Повертаємо матеріали, щоб видалення запису не «з'їдало» склад
+    await revertWriteOff(Number(id), admin).catch(() => {});
+    await pool.query(`DELETE FROM notification_log WHERE booking_id = $1`, [id]);
     await pool.query(`DELETE FROM bookings WHERE id = $1`, [id]);
-    
+
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: "Failed to delete" }, { status: 500 });
+    console.error('Bookings DELETE error:', error);
+    return NextResponse.json({ error: 'Не вдалося видалити запис' }, { status: 500 });
   }
 }

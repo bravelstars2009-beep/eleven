@@ -1,120 +1,177 @@
 import { NextResponse } from 'next/server';
 import db from '@/lib/db';
+import { ensureSchema } from '@/lib/schema';
+import {
+  sendMessage,
+  sendContactKeyboard,
+  sendMessageRemovingKeyboard,
+  answerCallback,
+  escapeHtml,
+} from '@/lib/telegram';
+import { saveRating, saveReviewComment } from '@/lib/notifications';
+import { upsertClient } from '@/lib/crm';
 
 export const dynamic = 'force-dynamic';
 
-const BOT_TOKEN = '8793085516:AAHiSTydfIeGFpfUe5TrHVC8lQL6UpD1L6w';
+const SITE_URL = process.env.NEXTAUTH_URL || 'https://eleven-studio.onrender.com';
 
-async function sendMessage(chatId: string, text: string) {
-  await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ chat_id: chatId, text }),
-  });
-}
+async function handleCallback(query: any) {
+  const chatId = String(query.message?.chat?.id || '');
+  const data = String(query.data || '');
 
-async function sendMessageWithKeyboard(chatId: string, text: string) {
-  await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: chatId,
-      text,
-      reply_markup: {
-        keyboard: [[{ text: "📱 Отправить номер телефона", request_contact: true }]],
-        resize_keyboard: true,
-        one_time_keyboard: true
-      }
-    }),
-  });
+  if (data.startsWith('rate:')) {
+    const [, bookingId, rating] = data.split(':');
+    const saved = await saveRating(Number(bookingId), Number(rating), chatId);
+
+    if (!saved) {
+      await answerCallback(query.id, 'Запис не знайдено');
+      return;
+    }
+
+    await answerCallback(query.id, `Дякуємо за оцінку ${rating} з 5`);
+    await sendMessage(
+      chatId,
+      Number(rating) >= 4
+        ? `<b>Дякуємо за оцінку ${escapeHtml(rating)} з 5</b>\n\nЯкщо хочете — напишіть кілька слів у відповідь на це повідомлення. Ваш відгук побачить майстер.`
+        : `<b>Дякуємо за чесність</b>\n\nШкода, що візит не виправдав очікувань. Напишіть у відповідь, що саме пішло не так — ми розберемось і виправимо.`
+    );
+    return;
+  }
+
+  await answerCallback(query.id);
 }
 
 export async function POST(request: Request) {
   try {
+    await ensureSchema();
     const body = await request.json();
-    const message = body.message;
 
-    if (!message || !message.chat) {
+    if (body.callback_query) {
+      await handleCallback(body.callback_query);
       return NextResponse.json({ ok: true });
     }
 
+    const message = body.message;
+    if (!message || !message.chat) return NextResponse.json({ ok: true });
+
     const chatId = message.chat.id.toString();
 
-    // Обработка контакта (шаг 2)
+    // ─── Крок 2 верифікації: номер телефону ───
     if (message.contact) {
       const phone = message.contact.phone_number;
-      
-      // Ищем ожидающую верификацию для этого чата
       const pendingRes = await db.query(`SELECT email, code FROM verification_codes WHERE telegramId = $1`, [chatId]);
-      
+
       if (pendingRes.rows.length === 0) {
-        await sendMessage(chatId, 'Я не ожидаю от вас номер телефона. Пожалуйста, начните верификацию заново на сайте.');
+        await sendMessage(chatId, 'Я не очікую від вас номер телефону. Почніть верифікацію заново на сайті.');
         return NextResponse.json({ ok: true });
       }
 
       const { email, code } = pendingRes.rows[0];
 
-      // Проверяем, не привязана ли почта уже кем-то другим (защита от гонок)
       const emailLinkCheck = await db.query(`SELECT telegramId FROM telegram_links WHERE email = $1`, [email]);
       if (emailLinkCheck.rows.length > 0) {
-        await sendMessage(chatId, `Эта почта (${email}) уже привязана к другому аккаунту.`);
+        await sendMessage(chatId, `Ця пошта (${escapeHtml(email)}) вже прив'язана до іншого акаунта.`);
         return NextResponse.json({ ok: true });
       }
 
-      // Сохраняем привязку с номером телефона
-      await db.query(`INSERT INTO telegram_links (email, telegramId, phone) VALUES ($1, $2, $3)`, [email, chatId, phone]);
-      // Удаляем код
+      await db.query(`INSERT INTO telegram_links (email, telegramId, phone) VALUES ($1, $2, $3)`, [
+        email,
+        chatId,
+        phone,
+      ]);
       await db.query(`DELETE FROM verification_codes WHERE code = $1`, [code]);
+      await upsertClient(email, message.contact.first_name || null, phone);
 
-      await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/sendMessage`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text: `✅ Отлично! Ваша почта ${email} и номер ${phone} успешно привязаны. Форма записи на сайте открыта!`,
-          reply_markup: { remove_keyboard: true }
-        }),
-      });
+      await sendMessageRemovingKeyboard(
+        chatId,
+        `<b>Готово</b>\n\nПошта ${escapeHtml(email)} та номер ${escapeHtml(phone)} прив'язані. ` +
+          `Форма запису на сайті відкрита.\n\nСюди надходитимуть підтвердження, нагадування за дві години до візиту та запити на оцінку.`
+      );
       return NextResponse.json({ ok: true });
     }
 
-    // Обработка команды /start (шаг 1)
     const text = message.text ? message.text.trim() : '';
 
+    // ─── Крок 1 верифікації: /start <код> ───
     if (text.startsWith('/start ')) {
       const code = text.split(' ')[1];
 
-      // Проверяем, не привязан ли этот Telegram аккаунт уже к чему-то
       const existingLink = await db.query(`SELECT email FROM telegram_links WHERE telegramId = $1`, [chatId]);
       if (existingLink.rows.length > 0) {
-        await sendMessage(chatId, `Ваш Telegram аккаунт уже привязан к почте: ${existingLink.rows[0].email}. Отвязать нельзя.`);
+        await sendMessage(
+          chatId,
+          `Ваш Telegram уже прив'язаний до пошти: ${escapeHtml(existingLink.rows[0].email)}.`
+        );
         return NextResponse.json({ ok: true });
       }
 
-      // Ищем код в базе
       const codeRes = await db.query(`SELECT email FROM verification_codes WHERE code = $1`, [code]);
       if (codeRes.rows.length === 0) {
-        await sendMessage(chatId, 'Неверный или устаревший код подтверждения. Пожалуйста, обновите страницу на сайте.');
+        await sendMessage(chatId, 'Невірний або застарілий код підтвердження. Оновіть сторінку на сайті.');
         return NextResponse.json({ ok: true });
       }
 
       const email = codeRes.rows[0].email;
 
-      // Проверяем, не привязана ли почта (быстрая проверка)
       const emailLinkCheck = await db.query(`SELECT telegramId FROM telegram_links WHERE email = $1`, [email]);
       if (emailLinkCheck.rows.length > 0) {
-        await sendMessage(chatId, `Эта почта (${email}) уже привязана к другому Telegram аккаунту.`);
+        await sendMessage(chatId, `Ця пошта (${escapeHtml(email)}) вже прив'язана до іншого Telegram.`);
         return NextResponse.json({ ok: true });
       }
 
-      // Запоминаем telegramId для этого кода, чтобы ждать контакт
       await db.query(`UPDATE verification_codes SET telegramId = $1 WHERE code = $2`, [chatId, code]);
-
-      await sendMessageWithKeyboard(chatId, `Почта ${email} найдена!\n\nДля завершения защиты от спама, пожалуйста, нажмите кнопку ниже, чтобы поделиться вашим номером телефона.`);
-    } else {
-      await sendMessage(chatId, 'Я бот для верификации. Перейдите на сайт барбершопа, чтобы получить ссылку для входа: https://eleven-studio.onrender.com/');
+      await sendContactKeyboard(
+        chatId,
+        `Пошту ${escapeHtml(email)} знайдено.\n\nЩоб завершити захист від спаму, поділіться номером телефону кнопкою нижче.`
+      );
+      return NextResponse.json({ ok: true });
     }
 
+    // ─── Найближчий візит ───
+    if (text === '/start' || text === '/help' || text === '/my') {
+      const link = await db.query(`SELECT email FROM telegram_links WHERE telegramId = $1`, [chatId]);
+      if (!link.rows.length) {
+        await sendMessage(
+          chatId,
+          `<b>Eleven Barbershop</b>\n\nЦе бот запису та нагадувань. Щоб почати, відкрийте сайт і натисніть «Підтвердити в Telegram».\n\n${SITE_URL}`
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const { rows } = await db.query(
+        `SELECT b.date, b.timeSlot, b.serviceName, b.id, br.name AS barber_name
+         FROM bookings b LEFT JOIN barbers br ON br.id::text = b.barberId
+         WHERE b.customerEmail = $1 AND b.status = 'active'
+           AND b.date >= to_char(CURRENT_DATE, 'YYYY-MM-DD')
+         ORDER BY b.date ASC, b.timeSlot ASC LIMIT 5`,
+        [link.rows[0].email]
+      );
+
+      if (!rows.length) {
+        await sendMessage(chatId, `У вас немає активних записів.\n\nЗаписатись: ${SITE_URL}`);
+      } else {
+        const list = rows
+          .map(
+            (b) =>
+              `Талон #${b.id}\n${escapeHtml(b.date)} о ${escapeHtml(b.timeslot)}\n` +
+              `${escapeHtml(b.servicename || 'Візит')}${b.barber_name ? `\nМайстер: ${escapeHtml(b.barber_name)}` : ''}`
+          )
+          .join('\n\n');
+        await sendMessage(chatId, `<b>Ваші записи</b>\n\n${list}`);
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    // ─── Текстовий коментар до щойно поставленої оцінки ───
+    if (text && !text.startsWith('/') && (await saveReviewComment(chatId, text))) {
+      await sendMessage(chatId, 'Дякуємо, ваш відгук збережено. Майстер його побачить.');
+      return NextResponse.json({ ok: true });
+    }
+
+    await sendMessage(
+      chatId,
+      `Я бот запису Eleven Barbershop.\n\n/my — ваші записи\n\nЗаписатись онлайн: ${SITE_URL}`
+    );
     return NextResponse.json({ ok: true });
   } catch (error) {
     console.error('Webhook Error:', error);

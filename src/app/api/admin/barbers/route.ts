@@ -1,74 +1,86 @@
-import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
-import pool from "@/lib/db";
+import { NextRequest, NextResponse } from 'next/server';
+import pool from '@/lib/db';
+import { ensureSchema } from '@/lib/schema';
+import { requireAdmin } from '@/lib/auth';
+import { gradeRate, toNumber } from '@/lib/money';
 
-const ADMIN_EMAILS = ["vp4886408@gmail.com", "eleven.barberwork@gmail.com"];
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
   try {
-    try {
-      await pool.query(`ALTER TABLE barbers ADD COLUMN IF NOT EXISTS time_slots TEXT`);
-    } catch (e) {
-      console.log('Column time_slots might already exist or error adding it', e);
-    }
+    await pool.query(`ALTER TABLE barbers ADD COLUMN IF NOT EXISTS time_slots TEXT`).catch(() => {});
+    await ensureSchema();
+
     const result = await pool.query(`SELECT * FROM barbers ORDER BY id ASC`);
-    return NextResponse.json({ barbers: result.rows });
+    return NextResponse.json({
+      barbers: result.rows.map((b) => ({
+        ...b,
+        grade: b.grade || 'junior',
+        commission_rate: toNumber(b.commission_rate, 35),
+        deduct_materials: b.deduct_materials !== false,
+      })),
+    });
   } catch (error) {
-    return NextResponse.json({ error: "Failed to fetch barbers" }, { status: 500 });
+    console.error('Barbers GET error:', error);
+    return NextResponse.json({ error: 'Failed to fetch barbers' }, { status: 500 });
   }
 }
 
 export async function POST(req: NextRequest) {
-  try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  try {
+    await ensureSchema();
     const body = await req.json();
-    const { id, name, title, image_base64, days_off, time_slots } = body;
+    const { id, name, title, image_base64, days_off, time_slots, grade, telegram_id } = body;
+
+    // Ставка або задана вручну, або береться з грейду
+    const rate =
+      body.commission_rate === undefined || body.commission_rate === null || body.commission_rate === ''
+        ? gradeRate(grade)
+        : toNumber(body.commission_rate, gradeRate(grade));
+    const deduct = body.deduct_materials !== false;
 
     if (id) {
-      // Update existing
       if (image_base64) {
         await pool.query(
-          `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4, time_slots = $5 WHERE id = $6`,
-          [name, title, image_base64, days_off || '', time_slots || '', id]
+          `UPDATE barbers SET name = $1, title = $2, image_base64 = $3, days_off = $4, time_slots = $5,
+                              grade = $6, commission_rate = $7, deduct_materials = $8, telegram_id = $9
+           WHERE id = $10`,
+          [name, title, image_base64, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, id]
         );
       } else {
         await pool.query(
-          `UPDATE barbers SET name = $1, title = $2, days_off = $3, time_slots = $4 WHERE id = $5`,
-          [name, title, days_off || '', time_slots || '', id]
+          `UPDATE barbers SET name = $1, title = $2, days_off = $3, time_slots = $4,
+                              grade = $5, commission_rate = $6, deduct_materials = $7, telegram_id = $8
+           WHERE id = $9`,
+          [name, title, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null, id]
         );
       }
     } else {
-      // Insert new
       await pool.query(
-        `INSERT INTO barbers (name, title, image_base64, days_off, time_slots) VALUES ($1, $2, $3, $4, $5)`,
-        [name, title, image_base64 || null, days_off || '', time_slots || '']
+        `INSERT INTO barbers (name, title, image_base64, days_off, time_slots, grade, commission_rate, deduct_materials, telegram_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [name, title, image_base64 || null, days_off || '', time_slots || '', grade || 'junior', rate, deduct, telegram_id || null]
       );
     }
-    
+
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: "Failed to save barber" }, { status: 500 });
+    console.error('Barbers POST error:', error);
+    return NextResponse.json({ error: 'Failed to save barber' }, { status: 500 });
   }
 }
 
 export async function DELETE(req: NextRequest) {
+  if (!(await requireAdmin())) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
   try {
-    const session = await getServerSession();
-    if (!session || !ADMIN_EMAILS.includes(session.user?.email || '')) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
-    const { searchParams } = new URL(req.url);
-    const id = searchParams.get('id');
-    if (id) {
-      await pool.query(`DELETE FROM barbers WHERE id = $1`, [id]);
-    }
+    const id = new URL(req.url).searchParams.get('id');
+    if (id) await pool.query(`DELETE FROM barbers WHERE id = $1`, [id]);
     return NextResponse.json({ success: true });
   } catch (error) {
-    return NextResponse.json({ error: "Failed to delete barber" }, { status: 500 });
+    console.error('Barbers DELETE error:', error);
+    return NextResponse.json({ error: 'Failed to delete barber' }, { status: 500 });
   }
 }

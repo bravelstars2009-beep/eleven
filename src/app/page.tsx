@@ -4,6 +4,7 @@ import { useState, useEffect, useRef } from "react";
 import { format, addDays } from "date-fns";
 import { uk } from "date-fns/locale";
 import { useSession, signIn } from "next-auth/react";
+import { IconClock, IconStarFilled } from "@/components/Icons";
 
 interface Barber {
   id: string;
@@ -260,10 +261,10 @@ export default function Home() {
         </section>
       </div>
 
-      {/* ═══ WAVE DIVIDER ═══ */}
+      {/* ═══ WAVE DIVIDER — заливка береться з CSS і збігається з панеллю нижче ═══ */}
       <div className="wave-container">
         <svg viewBox="0 0 2880 100" preserveAspectRatio="none" className="animated-wave" shapeRendering="geometricPrecision">
-          <path fill="#ffffff" d="M0,50 C240,100 480,100 720,50 C960,0 1200,0 1440,50 C1680,100 1920,100 2160,50 C2400,0 2640,0 2880,50 L2880,100 L0,100 Z"></path>
+          <path d="M0,50 C240,100 480,100 720,50 C960,0 1200,0 1440,50 C1680,100 1920,100 2160,50 C2400,0 2640,0 2880,50 L2880,100 L0,100 Z"></path>
         </svg>
       </div>
 
@@ -279,27 +280,10 @@ export default function Home() {
                   <p className="booking-subtext">
                     Для запису необхідно авторизуватись через Google. Це захищає систему від спаму та економить ваш час при бронюванні.
                   </p>
-                  <button 
-                    onClick={() => signIn("google")} 
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      gap: '12px',
-                      background: '#FFFFFF',
-                      color: '#120D0A',
-                      border: '1px solid #E5E5E5',
-                      padding: '16px 28px',
-                      borderRadius: '12px',
-                      fontSize: '14px',
-                      fontWeight: '700',
-                      letterSpacing: '0.5px',
-                      cursor: 'pointer',
-                      boxShadow: '0 4px 15px rgba(0,0,0,0.15)',
-                      transition: 'all 0.2s ease',
-                      width: '100%',
-                      marginTop: '16px'
-                    }}
+                  <button
+                    onClick={() => signIn("google")}
+                    className="btn-google"
+                    style={{ marginTop: '16px' }}
                   >
                     <svg width="20" height="20" viewBox="0 0 24 24">
                       <path fill="#EA4335" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" />
@@ -343,33 +327,37 @@ export default function Home() {
                           <div
                             key={b.id}
                             onClick={() => { setSelectedBarber(b.id); setSelectedDate(""); setSelectedSlot(""); setAvailableSlots([]); }}
+                            className={`pick-card ${selectedBarber === b.id ? 'selected' : ''} ${isLilya ? 'featured' : ''}`}
                             style={{
                               flex: '0 0 auto',
-                              minWidth: '110px',
-                              padding: '12px 10px',
+                              minWidth: '118px',
+                              padding: '14px 12px',
                               textAlign: 'center',
-                              border: '1px solid',
-                              borderColor: selectedBarber === b.id ? 'var(--text-primary)' : (isLilya ? '#E5C158' : 'var(--border-light)'),
-                              background: selectedBarber === b.id ? 'var(--text-primary)' : 'rgba(255,255,255,0.03)',
-                              color: selectedBarber === b.id ? 'var(--bg-dark)' : 'var(--text-primary)',
-                              borderRadius: '12px',
-                              cursor: 'pointer',
-                              fontWeight: selectedBarber === b.id ? '600' : '400',
-                              transition: 'all 0.3s ease',
-                              fontSize: '14px',
                               display: 'flex',
                               flexDirection: 'column',
                               alignItems: 'center',
-                              gap: '8px',
-                              boxShadow: isLilya && selectedBarber !== b.id ? '0 0 10px rgba(229, 193, 88, 0.1)' : 'none'
+                              gap: '10px'
                             }}
                           >
-                            {b.image_base64 && <img src={b.image_base64} alt={b.name} style={{ width: '48px', height: '48px', borderRadius: '50%', objectFit: 'cover', border: isLilya && selectedBarber !== b.id ? '2px solid #E5C158' : 'none' }} />}
+                            {b.image_base64 && (
+                              <img
+                                src={b.image_base64}
+                                alt={b.name}
+                                style={{
+                                  width: '50px',
+                                  height: '50px',
+                                  borderRadius: '50%',
+                                  objectFit: 'cover',
+                                  border: isLilya ? '2px solid var(--accent)' : '1px solid var(--line)'
+                                }}
+                              />
+                            )}
                             <div>
-                              <div style={{ fontWeight: 500, color: isLilya && selectedBarber !== b.id ? '#E5C158' : 'inherit' }}>
-                                {isLilya ? '★ ' : ''}{b.name}
+                              <div className="pick-card-title" style={{ display: 'flex', alignItems: 'center', gap: '5px', justifyContent: 'center' }}>
+                                {isLilya && <span style={{ color: 'var(--accent)' }}><IconStarFilled size={12} /></span>}
+                                {b.name}
                               </div>
-                              <div style={{ fontSize: '10px', color: selectedBarber === b.id ? 'inherit' : (isLilya ? '#d4b353' : 'var(--text-secondary)'), marginTop: '2px', textTransform: 'uppercase', letterSpacing: '0.5px' }}>{b.title}</div>
+                              <div className="pick-card-meta" style={{ marginTop: '3px' }}>{b.title}</div>
                             </div>
                           </div>
                         );
@@ -394,46 +382,25 @@ export default function Home() {
                             <div
                               key={s.id}
                               onClick={() => { setSelectedService(s); setSelectedDate(""); setSelectedSlot(""); setAvailableSlots([]); }}
-                              style={{
-                                padding: '16px',
-                                border: '1px solid',
-                                borderColor: isSelected ? 'var(--text-primary)' : 'rgba(255,255,255,0.06)',
-                                background: isSelected ? 'var(--text-primary)' : 'rgba(255,255,255,0.02)',
-                                color: isSelected ? 'var(--bg-dark)' : 'var(--text-primary)',
-                                borderRadius: '12px',
-                                cursor: 'pointer',
-                                transition: 'all 0.2s',
-                                display: 'flex',
-                                flexDirection: 'column',
-                                gap: '10px'
-                              }}
+                              className={`pick-card ${isSelected ? 'selected' : ''}`}
+                              style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '10px' }}
                             >
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '12px' }}>
-                                <div style={{ fontWeight: isSelected ? 700 : 500, fontSize: '15px', lineHeight: 1.3, wordBreak: 'break-word' }}>
+                                <div className="pick-card-title" style={{ wordBreak: 'break-word' }}>
                                   {s.name}
                                 </div>
-                                <div style={{ 
-                                  fontSize: '11px', 
-                                  background: isSelected ? 'rgba(0,0,0,0.1)' : 'rgba(255,255,255,0.08)', 
-                                  padding: '4px 8px', 
-                                  borderRadius: '6px',
-                                  whiteSpace: 'nowrap',
-                                  flexShrink: 0,
-                                  fontWeight: 600
-                                }}>
-                                  ⏱ {s.duration || 60} хв
-                                </div>
+                                <span className="chip">
+                                  <IconClock size={12} /> {s.duration || 60} хв
+                                </span>
                               </div>
-                              
+
                               {s.description && (
-                                <div style={{ fontSize: '12px', color: isSelected ? 'inherit' : 'rgba(255,255,255,0.7)', lineHeight: 1.4 }}>
-                                  {s.description.length > 90 ? s.description.slice(0, 90) + '...' : s.description}
+                                <div className="pick-card-desc">
+                                  {s.description.length > 90 ? s.description.slice(0, 90) + '…' : s.description}
                                 </div>
                               )}
-                              
-                              <div style={{ fontWeight: 600, fontSize: '14px', color: isSelected ? 'inherit' : '#E5C158', marginTop: '2px' }}>
-                                {s.price}
-                              </div>
+
+                              <div className="pick-card-price">{s.price}</div>
                             </div>
                           );
                         })}

@@ -113,6 +113,8 @@ const initDB = async () => {
   }
 };
 
-initDB();
+// Базові таблиці створюються один раз на процес. Розширена схема бек-офісу
+// (src/lib/schema.ts) чекає на завершення цієї ініціалізації.
+export const dbReady = initDB();
 
 export default pool;

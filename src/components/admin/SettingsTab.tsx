@@ -1,0 +1,220 @@
+"use client";
+import { useState } from 'react';
+import { IconMap, IconBell, IconTelegram, IconCheck } from '@/components/Icons';
+
+const VAPID_PUBLIC =
+  'BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc';
+
+function urlBase64ToUint8Array(base64String: string) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const output = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; ++i) output[i] = raw.charCodeAt(i);
+  return output;
+}
+
+export function SettingsTab({
+  settings,
+  setSettings,
+  barbers,
+  onSave,
+  saving,
+}: {
+  settings: any;
+  setSettings: (s: any) => void;
+  barbers: any[];
+  onSave: () => void;
+  saving: boolean;
+}) {
+  const [pushState, setPushState] = useState<string | null>(null);
+  const set = (changes: Record<string, any>) => setSettings({ ...settings, ...changes });
+
+  const enablePush = async () => {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+      setPushState('Браузер не підтримує Push-сповіщення.');
+      return;
+    }
+    try {
+      const reg = await navigator.serviceWorker.ready;
+      let sub = await reg.pushManager.getSubscription();
+      if (!sub) {
+        sub = await reg.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC),
+        });
+      }
+      await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: sub, role: 'admin' }),
+      });
+      setPushState('Дозвіл надано. Сповіщення надходитимуть на цей пристрій.');
+    } catch {
+      setPushState('Не вдалося. Перевірте дозволи сайту в налаштуваннях браузера.');
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: 18, maxWidth: 780 }}>
+      <div className="card">
+        <div className="card-title">Контакти на сайті</div>
+        <div className="form-row">
+          <div className="form-field">
+            <label>Телефон</label>
+            <input className="field" value={settings.phone} onChange={(e) => set({ phone: e.target.value })} />
+          </div>
+          <div className="form-field">
+            <label>Email</label>
+            <input className="field" value={settings.email} onChange={(e) => set({ email: e.target.value })} />
+          </div>
+          <div className="form-field" style={{ gridColumn: '1 / -1' }}>
+            <label>Адреса</label>
+            <input className="field" value={settings.address} onChange={(e) => set({ address: e.target.value })} />
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <IconMap size={16} /> Геолокація для нагадувань
+        </div>
+        <p className="card-hint" style={{ marginBottom: 14 }}>
+          За дві години до візиту бот надсилає клієнту нагадування. Якщо вказати координати — разом із ним прилетить
+          точка на карті та кнопка «Прокласти маршрут».
+        </p>
+        <div className="form-row">
+          <div className="form-field">
+            <label>Широта (lat)</label>
+            <input className="field" placeholder="50.4501" value={settings.map_lat} onChange={(e) => set({ map_lat: e.target.value })} />
+          </div>
+          <div className="form-field">
+            <label>Довгота (lng)</label>
+            <input className="field" placeholder="30.5234" value={settings.map_lng} onChange={(e) => set({ map_lng: e.target.value })} />
+          </div>
+          <div className="form-field" style={{ gridColumn: '1 / -1' }}>
+            <label>Посилання на карту (необовʼязково)</label>
+            <input
+              className="field"
+              placeholder="https://maps.google.com/?q=..."
+              value={settings.map_url}
+              onChange={(e) => set({ map_url: e.target.value })}
+            />
+          </div>
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Головна сторінка</div>
+        <div className="form-field" style={{ marginBottom: 14 }}>
+          <label>Заголовок (можна вживати &lt;br/&gt; та &lt;em&gt;курсив&lt;/em&gt;)</label>
+          <input className="field" value={settings.hero_title} onChange={(e) => set({ hero_title: e.target.value })} />
+        </div>
+        <div className="form-field">
+          <label>Опис під заголовком</label>
+          <textarea className="field" value={settings.hero_description} onChange={(e) => set({ hero_description: e.target.value })} />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">Графік роботи салону</div>
+        <div className="form-field" style={{ marginBottom: 14 }}>
+          <label>Доступні години для запису (через кому)</label>
+          <input
+            className="field"
+            placeholder="10:00, 11:00, 12:00…"
+            value={settings.time_slots}
+            onChange={(e) => set({ time_slots: e.target.value })}
+          />
+        </div>
+        <div className="form-field">
+          <label>Глобальні вихідні (YYYY-MM-DD через кому)</label>
+          <input
+            className="field"
+            placeholder="2026-12-31, 2027-01-01"
+            value={settings.days_off}
+            onChange={(e) => set({ days_off: e.target.value })}
+          />
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <IconBell size={16} /> Push-сповіщення адміністратора
+        </div>
+        <p className="card-hint" style={{ marginBottom: 14 }}>
+          Системні сповіщення про нові записи в рядок стану телефона чи компʼютера. Дозвіл потрібно надати на кожному
+          пристрої окремо.
+        </p>
+        <button className="mini-btn active" onClick={enablePush} style={{ marginBottom: 14 }}>
+          Надати дозвіл на цьому пристрої
+        </button>
+        {pushState && (
+          <p className="card-hint" style={{ color: 'var(--accent-strong)' }}>
+            {pushState}
+          </p>
+        )}
+
+        <div className="form-field" style={{ marginTop: 14 }}>
+          <label>Для яких записів надсилати Push</label>
+          <label className="option-row">
+            <input
+              type="radio"
+              name="pushFilter"
+              checked={!settings.admin_push_filter || settings.admin_push_filter === 'all'}
+              onChange={() => set({ admin_push_filter: 'all' })}
+            />
+            <div className="option-title">Усі майстри</div>
+          </label>
+          {barbers.map((b) => (
+            <label className="option-row" key={b.id}>
+              <input
+                type="radio"
+                name="pushFilter"
+                checked={String(settings.admin_push_filter) === String(b.id)}
+                onChange={() => set({ admin_push_filter: String(b.id) })}
+              />
+              <div>
+                <div className="option-title">{b.name}</div>
+                <div className="option-hint">{b.title}</div>
+              </div>
+            </label>
+          ))}
+        </div>
+      </div>
+
+      <div className="card">
+        <div className="card-title">
+          <IconTelegram size={16} /> Автоматизація в Telegram
+        </div>
+        <p className="card-hint" style={{ marginBottom: 12 }}>
+          Працює без SMS і без абонплати — усе через бота, до якого клієнт привʼязується під час верифікації.
+        </p>
+        <ul style={{ listStyle: 'none', display: 'grid', gap: 10, fontSize: 13.5, color: 'var(--ink-soft)' }}>
+          {[
+            'Підтвердження візиту одразу після запису',
+            'Нагадування за 2 години з адресою та точкою на карті',
+            'Запит оцінки від 1 до 5 через годину після візиту',
+            'Сигнал адміністрації при оцінці 3 і нижче',
+            'Сповіщення «Пора замовляти» при критичному залишку на складі',
+          ].map((line) => (
+            <li key={line} style={{ display: 'flex', gap: 10, alignItems: 'flex-start' }}>
+              <span style={{ color: 'var(--ok)', marginTop: 2 }}>
+                <IconCheck size={14} />
+              </span>
+              {line}
+            </li>
+          ))}
+        </ul>
+        <p className="card-hint" style={{ marginTop: 14 }}>
+          Розсилки запускає планувальник: викликайте <code>/api/cron/notifications</code> кожні 15–30 хвилин
+          (Render Cron Job або cron-job.org). Повторні виклики безпечні — кожне повідомлення надсилається лише раз.
+        </p>
+      </div>
+
+      <button className="btn-primary" onClick={onSave} disabled={saving}>
+        {saving ? 'Збереження…' : 'Зберегти всі налаштування'}
+      </button>
+    </div>
+  );
+}
