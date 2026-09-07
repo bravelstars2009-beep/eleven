@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { IconRefresh, IconClose, IconCheck, IconAlert } from '@/components/Icons';
 
 function money(n: number) {
@@ -38,6 +38,32 @@ export function ScheduleTab() {
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState<any | null>(null);
   const today = new Date().toISOString().slice(0, 10);
+
+  /**
+   * На телефоні правої кнопки немає, тож години зміни відкриває довге
+   * натискання. Прапорець потрібен, щоб після нього не спрацював ще й
+   * звичайний клік і не перемкнув день у зворотний бік.
+   */
+  const longPressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressFired = useRef(false);
+
+  const openShift = (cell: any, row: any) =>
+    setEditing({ ...cell, barberId: row.barberId, barberName: row.name, defaults: row });
+
+  const startLongPress = (cell: any, row: any) => {
+    longPressFired.current = false;
+    longPressTimer.current = setTimeout(() => {
+      longPressFired.current = true;
+      openShift(cell, row);
+    }, 500);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimer.current) clearTimeout(longPressTimer.current);
+    longPressTimer.current = null;
+  };
+
+  useEffect(() => () => cancelLongPress(), []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -178,11 +204,22 @@ export function ScheduleTab() {
                         <button
                           className={`sched-cell ${cell.working ? 'on' : 'off'} ${cell.custom ? 'custom' : ''} ${cell.date === today ? 'today' : ''}`}
                           title={`${cell.date}, ${cell.weekday}\n${cell.working ? `${cell.start}–${cell.end}` : 'вихідний'}${cell.visits ? `\nвізитів: ${cell.visits}` : ''}${cell.note ? `\n${cell.note}` : ''}`}
-                          onClick={() => toggleDay(r.barberId, cell, { start: r.defaultStart, end: r.defaultEnd })}
+                          onClick={() => {
+                            // Довге натискання вже відкрило вікно — короткий клік після нього ігноруємо
+                            if (longPressFired.current) {
+                              longPressFired.current = false;
+                              return;
+                            }
+                            toggleDay(r.barberId, cell, { start: r.defaultStart, end: r.defaultEnd });
+                          }}
                           onContextMenu={(e) => {
                             e.preventDefault();
-                            setEditing({ ...cell, barberId: r.barberId, barberName: r.name, defaults: r });
+                            openShift(cell, r);
                           }}
+                          onTouchStart={() => startLongPress(cell, r)}
+                          onTouchEnd={cancelLongPress}
+                          onTouchMove={cancelLongPress}
+                          onTouchCancel={cancelLongPress}
                         >
                           {cell.working ? (cell.visits > 0 ? cell.visits : '') : '—'}
                         </button>
@@ -210,7 +247,10 @@ export function ScheduleTab() {
             <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
               <span className="sched-cell on custom" style={{ width: 22, height: 22, pointerEvents: 'none' }} /> задано вручну
             </span>
-            <span>Цифра в клітинці — кількість візитів. Правий клік — години зміни.</span>
+            <span>
+              Цифра в клітинці — кількість візитів. Години зміни: правий клік мишею, на телефоні —
+              довге натискання.
+            </span>
           </div>
         </>
       )}
