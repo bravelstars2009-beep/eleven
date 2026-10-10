@@ -262,11 +262,7 @@ export default function Home() {
       </div>
 
       {/* ═══ WAVE DIVIDER — заливка береться з CSS і збігається з панеллю нижче ═══ */}
-      <div className="wave-container">
-        <svg viewBox="0 0 2880 100" preserveAspectRatio="none" className="animated-wave" shapeRendering="geometricPrecision">
-          <path d="M0,50 C240,100 480,100 720,50 C960,0 1200,0 1440,50 C1680,100 1920,100 2160,50 C2400,0 2640,0 2880,50 L2880,100 L0,100 Z"></path>
-        </svg>
-      </div>
+      
 
       {/* ═══ BOOKING ═══ */}
       <section id="booking" className="light-section">
