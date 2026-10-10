@@ -23,30 +23,36 @@ interface Barber {
 
 const DEFAULT_SERVICES: Service[] = [
   // ПРЕМІУМ ТА КОМПЛЕКСИ
-  { id: 1, name: "PREMIUM: [СТРИЖКА + БОРОДА + УКЛАДКА + SPA]", price: "1500 ГРН", duration: 90, category: "premium", barber_id: "all", description: "Топ: 1500 / Майстер: 1300 ГРН. Повний королівський догляд." },
-  { id: 2, name: "PREMIUM+ [РОЗШИРЕНИЙ SPA ДОГЛЯД]", price: "1700 ГРН", duration: 120, category: "premium", barber_id: "all", description: "Топ: 1700 / Майстер: 1500 ГРН. Максимальний комплекс із релакс-масажем." },
-  { id: 3, name: "КОРОЛІВСЬКЕ ГОЛІННЯ ГОЛОВИ І БОРОДИ", price: "1200 ГРН", duration: 75, category: "premium", barber_id: "all", description: "Топ: 1200 / Майстер: 1000 ГРН. Гарячі рушники, небезпечна бритва." },
+  { id: 1, name: "PREMIUM: [СТРИЖКА + БОРОДА + УКЛАДКА + SPA]", price: "1500 ГРН", duration: 90, category: "premium", barber_id: "all", description: "Повний королівський догляд." },
+  { id: 2, name: "PREMIUM+ [РОЗШИРЕНИЙ SPA ДОГЛЯД]", price: "1700 ГРН", duration: 120, category: "premium", barber_id: "all", description: "Максимальний комплекс із релакс-масажем." },
+  { id: 3, name: "КОРОЛІВСЬКЕ ГОЛІННЯ ГОЛОВИ І БОРОДИ", price: "1200 ГРН", duration: 75, category: "premium", barber_id: "all", description: "Гарячі рушники, небезпечна бритва." },
   { id: 4, name: "SPA ДЛЯ ОБЛИЧЧЯ", price: "600-700 ГРН", duration: 30, category: "premium", barber_id: "all", description: "Очищення, скрабування, зволоження та тонус шкіри." },
 
-  // СТРИЖКИ ЧОЛОВІЧІ
-  { id: 5, name: "СТРИЖКА [НОЖНИЦІ + МАШИНКА]", price: "700 ГРН", duration: 45, category: "haircuts", barber_id: "all", description: "Класична або сучасна стрижка з миттям та укладкою. | Молодший-Барбер: 600 ГРН" },
-  { id: 6, name: "СТРИЖКА [ПІД МАШИНКУ | ОДНА НАСАДКА]", price: "500 ГРН", duration: 30, category: "haircuts", barber_id: "all", description: "Швидка та точна стрижка машиною. | Молодший-Барбер: 400 ГРН" },
-  { id: 7, name: "СТРИЖКА [НОЖНИЦІ]", price: "800 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Повністю ножична техніка для довгих та середніх волосин. | Молодший-Барбер: 650 ГРН" },
-  { id: 8, name: "СТРИЖКА + БОРОДА [ТРИМЕР + ШЕЙВЕР]", price: "1000 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Комплексний догляд за зачіскою та бородою. | Молодший-Барбер: 800 ГРН" },
-  { id: 9, name: "СТРИЖКА + БОРОДА + КОРОЛІВСЬКЕ ГОЛІННЯ", price: "1200 ГРН", duration: 75, category: "haircuts", barber_id: "all", description: "Стрижка та традиційне гоління з розпарюванням." },
-  { id: 10, name: "СТРИЖКА [ТАТО + СИН]", price: "1100 ГРН", duration: 90, category: "haircuts", barber_id: "all", description: "Спільний візит та стиль для батька і сина. | Молодший-Барбер: 1000 ГРН" },
+  // СТРИЖКИ ЧОЛОВІЧІ (Майстер)
+  { id: 5, name: "ЧОЛОВІЧА СТРИЖКА [Майстер]", price: "600 ГРН", duration: 45, category: "haircuts", barber_id: "all", description: "Класична або сучасна стрижка з миттям та укладкою." },
+  { id: 6, name: "ЧОЛОВІЧА СТРИЖКА НОЖИЦЯМИ [Майстер]", price: "650 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Повністю ножична техніка." },
+  { id: 7, name: "СТРИЖКА ПІД ОДНУ НАСАДКУ [Майстер]", price: "500 ГРН", duration: 30, category: "haircuts", barber_id: "all", description: "Швидка та точна стрижка машиною." },
+  { id: 8, name: "ЧОЛОВІЧА СТРИЖКА + БОРОДА [Майстер]", price: "800 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Комплексний догляд за зачіскою та бородою." },
+  
+  // СТРИЖКИ ЧОЛОВІЧІ (Топ/Барбер)
+  { id: 9, name: "ЧОЛОВІЧА СТРИЖКА [Топ-Барбер]", price: "700 ГРН", duration: 45, category: "haircuts", barber_id: "all", description: "Класична або сучасна стрижка з миттям та укладкою від топ-майстра." },
+  { id: 10, name: "ЧОЛОВІЧА СТРИЖКА НОЖИЦЯМИ [Топ-Барбер]", price: "800 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Повністю ножична техніка від топ-майстра." },
+  { id: 11, name: "ЧОЛОВІЧА СТРИЖКА + БОРОДА [Топ-Барбер]", price: "1000 ГРН", duration: 60, category: "haircuts", barber_id: "all", description: "Комплексний догляд за зачіскою та бородою від топ-майстра." },
+  { id: 12, name: "СТРИЖКА + БОРОДА + КОРОЛІВСЬКЕ ГОЛІННЯ", price: "1200 ГРН", duration: 75, category: "haircuts", barber_id: "all", description: "Стрижка та традиційне гоління з розпарюванням." },
+  { id: 13, name: "СТРИЖКА [ТАТО + СИН]", price: "1100 ГРН", duration: 90, category: "haircuts", barber_id: "all", description: "Спільний візит та стиль для батька і сина." },
 
   // БОРОДА + ГОЛІННЯ
-  { id: 11, name: "МОДЕЛЮВАННЯ БОРОДИ", price: "400 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Форма, контур та догляд преміальною олією. | Молодший-Барбер: 300 ГРН" },
-  { id: 12, name: "КАМУФЛЯЖ БОРОДИ", price: "550-650 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Тонування сивини та природна густота." },
-  { id: 13, name: "КАМУФЛЯЖ ГОЛОВИ", price: "600-700 ГРН", duration: 45, category: "beard", barber_id: "all", description: "Природне маскування сивини на волоссі." },
-  { id: 14, name: "ГОЛІННЯ ШЕЙВЕРОМ", price: "450 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Ідеально гладке гоління." },
-  { id: 15, name: "КОРОЛІВСЬКЕ ГОЛІННЯ ГОЛОВИ", price: "700 ГРН", duration: 45, category: "beard", barber_id: "all", description: "Традиційне гоління голови небезпечною бритвою." },
+  { id: 14, name: "МОДЕЛЮВАННЯ БОРОДИ", price: "400 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Форма, контур та догляд преміальною олією." },
+  { id: 15, name: "КАМУФЛЯЖ БОРОДИ", price: "550-650 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Тонування сивини та природна густота." },
+  { id: 16, name: "КАМУФЛЯЖ ГОЛОВИ", price: "600-700 ГРН", duration: 45, category: "beard", barber_id: "all", description: "Природне маскування сивини на волоссі." },
+  { id: 17, name: "ГОЛІННЯ ШЕЙВЕРОМ", price: "450 ГРН", duration: 30, category: "beard", barber_id: "all", description: "Ідеально гладке гоління." },
+  { id: 18, name: "КОРОЛІВСЬКЕ ГОЛІННЯ ГОЛОВИ", price: "700 ГРН", duration: 45, category: "beard", barber_id: "all", description: "Традиційне гоління голови небезпечною бритвою." },
 
   // ДОДАТКОВО
-  { id: 16, name: "ДИТЯЧА СТРИЖКА", price: "600 ГРН", duration: 45, category: "additional", barber_id: "all", description: "Топ: 600 / Майстер: 500 ГРН. Для юних джентльменів до 12 років. | Молодший-Барбер: 500 ГРН" },
-  { id: 17, name: "ОКАНТОВКА | КОРЕКЦІЯ", price: "250 ГРН", duration: 20, category: "additional", barber_id: "all", description: "Оновлення контуру стрижки або бороди." },
-  { id: 18, name: "WAX | ДЕПІЛЯЦІЯ [ВУСА, ШИЯ, ВУХА]", price: "200-250 ГРН", duration: 15, category: "additional", barber_id: "all", description: "Видалення небажаного волосся гарячим воском. | Молодший-Барбер: 100 ГРН" }
+  { id: 19, name: "ДИТЯЧА СТРИЖКА [Майстер]", price: "500 ГРН", duration: 45, category: "additional", barber_id: "all", description: "Для юних джентльменів до 12 років." },
+  { id: 20, name: "ДИТЯЧА СТРИЖКА [Топ-Барбер]", price: "600 ГРН", duration: 45, category: "additional", barber_id: "all", description: "Для юних джентльменів до 12 років від топ-майстра." },
+  { id: 21, name: "ОКАНТОВКА | КОРЕКЦІЯ", price: "250 ГРН", duration: 20, category: "additional", barber_id: "all", description: "Оновлення контуру стрижки або бороди." },
+  { id: 22, name: "WAX | ДЕПІЛЯЦІЯ [ВУСА, ШИЯ, ВУХА]", price: "200-250 ГРН", duration: 15, category: "additional", barber_id: "all", description: "Видалення небажаного волосся гарячим воском." }
 ];
 
 const CATEGORIES = [

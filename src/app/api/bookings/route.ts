@@ -39,7 +39,17 @@ export async function GET(request: Request) {
       }
       
       if (slotsStr) {
-        customSlots = slotsStr.split(',').map((s: string) => s.trim()).filter(Boolean);
+        if (slotsStr.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(slotsStr);
+            const [year, month, day] = date.split('-');
+            const dateObj = new Date(Number(year), Number(month) - 1, Number(day));
+            const dayStr = dateObj.getDay().toString();
+            customSlots = parsed[dayStr] || [];
+          } catch(e) {}
+        } else {
+          customSlots = slotsStr.split(',').map((s: string) => s.trim()).filter(Boolean);
+        }
       }
     } catch (err) {}
 

@@ -62,40 +62,69 @@ async function run() {
         image_url: "/gallery/gallery_4.jpg"
       },
 
-      // ✂️ СТРИЖКИ ЧОЛОВІЧІ
+      // ✂️ СТРИЖКИ ЧОЛОВІЧІ (Майстер)
       {
-        name: "СТРИЖКА [НОЖНИЦІ + МАШИНКА]",
-        price: "700 ГРН",
+        name: "ЧОЛОВІЧА СТРИЖКА [Майстер]",
+        price: "600 ГРН",
         duration: 45,
         category: "haircuts",
-        description: "Професійна чоловіча стрижка ножицями та машинкою, дворазове миття та укладка. | Молодший-Барбер: 600 ГРН",
+        description: "Класична або сучасна стрижка з миттям та укладкою.",
         barber_id: "all",
         image_url: "/gallery/gallery_5.jpg"
       },
       {
-        name: "СТРИЖКА [ПІД МАШИНКУ | ОДНА НАСАДКА]",
-        price: "500 ГРН",
-        duration: 30,
-        category: "haircuts",
-        description: "Швидка та точна стрижка під одну насадку машинки, окантовка та миття. | Молодший-Барбер: 400 ГРН",
-        barber_id: "all",
-        image_url: "/gallery/gallery_6.jpg"
-      },
-      {
-        name: "СТРИЖКА [НОЖНИЦІ]",
-        price: "800 ГРН",
+        name: "ЧОЛОВІЧА СТРИЖКА НОЖИЦЯМИ [Майстер]",
+        price: "650 ГРН",
         duration: 60,
         category: "haircuts",
-        description: "Філігранна авторська стрижка виключно ножицями для подовжених стрижок та складної текстури. | Молодший-Барбер: 650 ГРН",
+        description: "Повністю ножична техніка.",
         barber_id: "all",
         image_url: "/gallery/gallery_1.jpg"
       },
       {
-        name: "СТРИЖКА + БОРОДА [ТРИМЕР + ШЕЙВЕР]",
+        name: "СТРИЖКА ПІД ОДНУ НАСАДКУ [Майстер]",
+        price: "500 ГРН",
+        duration: 30,
+        category: "haircuts",
+        description: "Швидка та точна стрижка машиною.",
+        barber_id: "all",
+        image_url: "/gallery/gallery_6.jpg"
+      },
+      {
+        name: "ЧОЛОВІЧА СТРИЖКА + БОРОДА [Майстер]",
+        price: "800 ГРН",
+        duration: 60,
+        category: "haircuts",
+        description: "Комплексний догляд за зачіскою та бородою.",
+        barber_id: "all",
+        image_url: "/gallery/gallery_2.jpg"
+      },
+
+      // ✂️ СТРИЖКИ ЧОЛОВІЧІ (Топ/Барбер)
+      {
+        name: "ЧОЛОВІЧА СТРИЖКА [Топ-Барбер]",
+        price: "700 ГРН",
+        duration: 45,
+        category: "haircuts",
+        description: "Класична або сучасна стрижка з миттям та укладкою від топ-майстра.",
+        barber_id: "all",
+        image_url: "/gallery/gallery_5.jpg"
+      },
+      {
+        name: "ЧОЛОВІЧА СТРИЖКА НОЖИЦЯМИ [Топ-Барбер]",
+        price: "800 ГРН",
+        duration: 60,
+        category: "haircuts",
+        description: "Повністю ножична техніка від топ-майстра.",
+        barber_id: "all",
+        image_url: "/gallery/gallery_1.jpg"
+      },
+      {
+        name: "ЧОЛОВІЧА СТРИЖКА + БОРОДА [Топ-Барбер]",
         price: "1000 ГРН",
         duration: 60,
         category: "haircuts",
-        description: "Популярний комплекс: стрижка голови та акуратне оформлення бороди тримером і шейвером. | Молодший-Барбер: 800 ГРН",
+        description: "Комплексний догляд за зачіскою та бородою від топ-майстра.",
         barber_id: "all",
         image_url: "/gallery/gallery_2.jpg"
       },
@@ -104,7 +133,7 @@ async function run() {
         price: "1200 ГРН",
         duration: 75,
         category: "haircuts",
-        description: "Стрижка та класичне королівське гоління бороди з гарячим компресом",
+        description: "Стрижка та традиційне гоління з розпарюванням",
         barber_id: "all",
         image_url: "/gallery/gallery_3.jpg"
       },
@@ -113,7 +142,7 @@ async function run() {
         price: "1100 ГРН",
         duration: 90,
         category: "haircuts",
-        description: "Спільна стрижка батька та сина (до 12 років). Час разом у чоловічій атмосфері. | Молодший-Барбер: 1000 ГРН",
+        description: "Спільний візит та стиль для батька і сина.",
         barber_id: "all",
         image_url: "/gallery/gallery_4.jpg"
       },
@@ -124,7 +153,7 @@ async function run() {
         price: "400 ГРН",
         duration: 30,
         category: "beard",
-        description: "Надання ідеальної форми бороді та вусам, чіткий контур, догляд олійками та бальзамом. | Молодший-Барбер: 300 ГРН",
+        description: "Форма, контур та догляд преміальною олією.",
         barber_id: "all",
         image_url: "/gallery/gallery_5.jpg"
       },
@@ -167,11 +196,20 @@ async function run() {
 
       // ⚡ ДОДАТКОВО
       {
-        name: "ДИТЯЧА СТРИЖКА",
-        price: "600 ГРН (Топ: 600 / Майстер: 500)",
+        name: "ДИТЯЧА СТРИЖКА [Майстер]",
+        price: "500 ГРН",
         duration: 45,
         category: "additional",
-        description: "Стильна стрижка для хлопчиків до 12 років від досвідчених майстрів. | Молодший-Барбер: 500 ГРН",
+        description: "Для юних джентльменів до 12 років.",
+        barber_id: "all",
+        image_url: "/gallery/gallery_4.jpg"
+      },
+      {
+        name: "ДИТЯЧА СТРИЖКА [Топ-Барбер]",
+        price: "600 ГРН",
+        duration: 45,
+        category: "additional",
+        description: "Для юних джентльменів до 12 років від топ-майстра.",
         barber_id: "all",
         image_url: "/gallery/gallery_4.jpg"
       },
@@ -189,7 +227,7 @@ async function run() {
         price: "200-250 ГРН",
         duration: 15,
         category: "additional",
-        description: "Видалення небажаного волосся гарячим воском для бездоганної чистоти ліній. | Молодший-Барбер: 100 ГРН",
+        description: "Видалення небажаного волосся гарячим воском для бездоганної чистоти ліній.",
         barber_id: "all",
         image_url: "/gallery/gallery_6.jpg"
       }

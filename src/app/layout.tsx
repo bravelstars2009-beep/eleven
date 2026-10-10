@@ -85,6 +85,17 @@ export default async function RootLayout({
                   <p className="footer-link" style={{ cursor: 'default' }}>{address}</p>
                 </div>
               </div>
+              <div style={{ marginTop: '32px', borderRadius: '12px', overflow: 'hidden', height: '240px' }}>
+                <iframe 
+                  src="https://maps.google.com/maps?q=48.442420,22.716545&t=&z=15&ie=UTF8&iwloc=&output=embed"
+                  width="100%" 
+                  height="100%" 
+                  style={{ border: 0 }} 
+                  allowFullScreen 
+                  loading="lazy" 
+                  referrerPolicy="no-referrer-when-downgrade"
+                ></iframe>
+              </div>
               <div className="footer-bottom">
                 <span className="footer-copy">© 2025 Eleven Barbershop. Усі права захищено.</span>
                 <a href="https://t.me/MitsuSane" target="_blank" className="footer-copy" style={{ textDecoration: 'none' }}>

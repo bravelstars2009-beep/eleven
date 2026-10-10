@@ -4,6 +4,16 @@ import { IconPlus, IconTrash, IconImage, IconTelegram } from '@/components/Icons
 
 const WEEKDAYS = ['Понеділок', 'Вівторок', 'Середа', 'Четвер', "П'ятниця", 'Субота', 'Неділя'];
 
+const DAYS_FOR_SLOTS = [
+  { id: '1', label: 'Понеділок' },
+  { id: '2', label: 'Вівторок' },
+  { id: '3', label: 'Середа' },
+  { id: '4', label: 'Четвер' },
+  { id: '5', label: "П'ятниця" },
+  { id: '6', label: 'Субота' },
+  { id: '0', label: 'Неділя' },
+];
+
 const GRADES = [
   { id: 'junior', label: 'Молодший майстер', rate: 35 },
   { id: 'barber', label: 'Барбер', rate: 40 },
@@ -18,6 +28,7 @@ for (let h = 10; h <= 23; h++) {
 
 export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; setBarbers: (b: any[]) => void; onSaved: () => void }) {
   const [savingId, setSavingId] = useState<number | string | null>(null);
+  const [activeDayByBarber, setActiveDayByBarber] = useState<Record<number, string>>({});
   // Вибір філії показуємо лише коли їх більше однієї
   const [branches, setBranches] = useState<any[]>([]);
 
@@ -59,9 +70,20 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
     <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
       {barbers.map((b, index) => {
         const daysOff: string[] = String(b.days_off || '').split(',').map((s) => s.trim()).filter(Boolean);
-        const slots: string[] = b.time_slots
-          ? String(b.time_slots).split(',').map((s) => s.trim()).filter(Boolean)
-          : ALL_SLOTS;
+        let slotsJson: Record<string, string[]> = {};
+        if (b.time_slots && String(b.time_slots).startsWith('{')) {
+          try {
+            slotsJson = JSON.parse(String(b.time_slots));
+          } catch (e) {}
+        } else if (b.time_slots) {
+          const legacy = String(b.time_slots).split(',').map((s) => s.trim()).filter(Boolean);
+          slotsJson = { "1": legacy, "2": legacy, "3": legacy, "4": legacy, "5": legacy, "6": legacy, "0": legacy };
+        } else {
+          slotsJson = { "1": ALL_SLOTS, "2": ALL_SLOTS, "3": ALL_SLOTS, "4": ALL_SLOTS, "5": ALL_SLOTS, "6": ALL_SLOTS, "0": ALL_SLOTS };
+        }
+
+        const activeDay = activeDayByBarber[index] || '1';
+        const slots = slotsJson[activeDay] || [];
 
         return (
           <div className="card" key={b.id || `new-${index}`}>
@@ -299,6 +321,17 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                 <div className="card" style={{ background: 'var(--surface-2)', marginBottom: 14 }}>
                   <div className="form-field">
                     <label>Робочі години (підсвічені — відкриті для запису)</label>
+                    <div style={{ display: 'flex', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+                      {DAYS_FOR_SLOTS.map((d) => (
+                        <button
+                          key={d.id}
+                          className={`mini-btn ${activeDay === d.id ? 'primary' : ''}`}
+                          onClick={() => setActiveDayByBarber({ ...activeDayByBarber, [index]: d.id })}
+                        >
+                          {d.label}
+                        </button>
+                      ))}
+                    </div>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                       {ALL_SLOTS.map((slot) => {
                         const on = slots.includes(slot);
@@ -308,7 +341,8 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                             className={`slot-toggle ${on ? 'on' : ''}`}
                             onClick={() => {
                               const next = on ? slots.filter((s) => s !== slot) : [...slots, slot].sort();
-                              patch(index, { time_slots: next.join(', ') });
+                              const newSlotsJson = { ...slotsJson, [activeDay]: next };
+                              patch(index, { time_slots: JSON.stringify(newSlotsJson) });
                             }}
                           >
                             {slot}
