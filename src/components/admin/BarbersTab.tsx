@@ -325,7 +325,7 @@ export function BarbersTab({ barbers, setBarbers, onSaved }: { barbers: any[]; s
                       {DAYS_FOR_SLOTS.map((d) => (
                         <button
                           key={d.id}
-                          className={`mini-btn ${activeDay === d.id ? 'primary' : ''}`}
+                          className={`mini-btn ${activeDay === d.id ? 'active' : ''}`}
                           onClick={() => setActiveDayByBarber({ ...activeDayByBarber, [index]: d.id })}
                         >
                           {d.label}

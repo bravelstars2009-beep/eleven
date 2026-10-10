@@ -685,37 +685,6 @@ input[type='radio'] {
    без окремих правил і без ризику «світле на світлому».
 */
 .light-section {
-  --surface-1: var(--panel-surface);
-  --surface-2: var(--panel-surface-2);
-  --surface-3: var(--panel-surface-3);
-  --surface-hover: var(--panel-surface-hover);
-
-  --ink: var(--panel-ink);
-  --ink-soft: var(--panel-ink-soft);
-  --ink-faint: var(--panel-ink-faint);
-  --on-accent: #FFFFFF;
-
-  --accent: var(--panel-accent);
-  --accent-strong: var(--panel-accent-strong);
-  --accent-dim: var(--panel-accent-dim);
-  --accent-line: var(--panel-accent-line);
-
-  --line: rgba(0, 0, 0, 0.11);
-  --line-strong: rgba(0, 0, 0, 0.22);
-
-  --ok: #1B7A44;
-  --ok-bg: rgba(27, 122, 68, 0.10);
-  --warn: #8A6100;
-  --warn-bg: rgba(138, 97, 0, 0.10);
-  --danger: #B02F22;
-  --danger-bg: rgba(176, 47, 34, 0.09);
-  --info: #1F5E8C;
-  --info-bg: rgba(31, 94, 140, 0.09);
-
-  background: var(--panel-surface);
-  color: var(--panel-ink);
-  position: relative;
-  z-index: 2;
   padding: 84px 0 120px;
 }
 
