@@ -1,12 +1,10 @@
 import pool from './db';
 import { normalizePhoneDigits, normalizeUsername } from './slots';
+import { getServerSecret } from './secrets';
 
 /**
  * Клієнт Telegram Bot API + доставка сповіщень клієнтам, майстрам і адмінам.
  */
-
-const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8793085516:AAHiSTydfIeGFpfUe5TrHVC8lQL6UpD1L6w';
-const API = `https://api.telegram.org/bot${BOT_TOKEN}`;
 
 export interface InlineButton {
   text: string;
@@ -28,7 +26,12 @@ export function escapeHtml(text: string): string {
 
 async function call(method: string, payload: Record<string, unknown>) {
   try {
-    const res = await fetch(`${API}/${method}`, {
+    const token = await getServerSecret('telegram_bot_token', 'TELEGRAM_BOT_TOKEN');
+    if (!token) {
+      console.error(`Telegram ${method} skipped: TELEGRAM_BOT_TOKEN is not configured`);
+      return { ok: false };
+    }
+    const res = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),

@@ -17,6 +17,7 @@ import { saveRating, saveReviewComment, notifyNewBooking } from '@/lib/notificat
 import { upsertClient } from '@/lib/crm';
 import { branchOfBarber } from '@/lib/branches';
 import { salonNow } from '@/lib/clock';
+import { getServerSecret, safeTokenEqual } from '@/lib/secrets';
 import {
   MONTHS_UK,
   formatHumanDateUK,
@@ -820,6 +821,14 @@ async function handleCallback(query: any) {
 export async function POST(request: Request) {
   try {
     await ensureSchema();
+
+    // Обовʼязкова перевірка підпису Telegram Webhook (захист від підробки запитів)
+    const expectedSecret = await getServerSecret('telegram_webhook_secret', 'TELEGRAM_WEBHOOK_SECRET');
+    const providedSecret = request.headers.get('x-telegram-bot-api-secret-token');
+    if (!expectedSecret || !safeTokenEqual(providedSecret, expectedSecret)) {
+      return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+    }
+
     const body = await request.json();
 
     if (body.callback_query) {

@@ -36,6 +36,19 @@ export async function GET() {
   }
 }
 
+/** Дозволяє в hero_title лише переноси <br/> та акценти <em>...</em>, вирізаючи будь-які інші теги. */
+function sanitizeHeroTitle(raw: string): string {
+  return String(raw || '')
+    .replace(/<br\s*\/?>/gi, '{{BR}}')
+    .replace(/<em>/gi, '{{EM}}')
+    .replace(/<\/em>/gi, '{{/EM}}')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\{\{BR\}\}/g, '<br/>')
+    .replace(/\{\{EM\}\}/g, '<em>')
+    .replace(/\{\{\/EM\}\}/g, '</em>')
+    .slice(0, 300);
+}
+
 export async function POST(req: NextRequest) {
   if (!(await requirePerm('settings.manage'))) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
@@ -46,7 +59,9 @@ export async function POST(req: NextRequest) {
       .filter(([key]) => WRITABLE.includes(key))
       .map(([key, value]) => {
         if (typeof value === 'boolean') return [key, value ? 'true' : 'false'] as const;
-        return [key, value === null || value === undefined ? DEFAULTS[key] ?? '' : String(value)] as const;
+        const str = value === null || value === undefined ? DEFAULTS[key] ?? '' : String(value);
+        if (key === 'hero_title') return [key, sanitizeHeroTitle(str)] as const;
+        return [key, str] as const;
       });
 
     if (!entries.length) return NextResponse.json({ error: 'Немає що зберігати' }, { status: 400 });

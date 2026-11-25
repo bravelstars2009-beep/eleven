@@ -1,34 +1,43 @@
 import { NextResponse } from 'next/server';
-import db from '@/lib/db';
+import { getServerSession } from 'next-auth/next';
 import crypto from 'crypto';
+import db from '@/lib/db';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(request: Request) {
-  const { searchParams } = new URL(request.url);
-  const email = searchParams.get('email');
+export async function GET() {
+  const session = await getServerSession();
+  const email = session?.user?.email;
 
   if (!email) {
-    return NextResponse.json({ error: 'Missing email' }, { status: 400 });
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
   try {
-    // Проверяем, привязан ли уже этот email
-    const linkRes = await db.query(`SELECT telegramId FROM telegram_links WHERE email = $1`, [email]);
+    // Очищаємо прострочені коди верифікації старше 2 годин
+    await db
+      .query(`DELETE FROM verification_codes WHERE createdAt < NOW() - INTERVAL '2 hours'`)
+      .catch(() => {});
+
+    // Перевіряємо, чи вже привʼязаний цей email
+    const linkRes = await db.query(`SELECT telegramId FROM telegram_links WHERE lower(email) = lower($1)`, [email]);
     if (linkRes.rows.length > 0) {
       return NextResponse.json({ isVerified: true });
     }
 
-    // Если нет, проверяем, есть ли уже сгенерированный код
-    const codeRes = await db.query(`SELECT code FROM verification_codes WHERE email = $1`, [email]);
+    // Якщо ні — повертаємо активний або генеруємо криптостійкий токен (128 біт)
+    const codeRes = await db.query(`SELECT code FROM verification_codes WHERE lower(email) = lower($1)`, [email]);
     let code = '';
-    
+
     if (codeRes.rows.length > 0) {
       code = codeRes.rows[0].code;
     } else {
-      // Генерируем новый 6-значный код
-      code = Math.floor(100000 + Math.random() * 900000).toString();
-      await db.query(`INSERT INTO verification_codes (code, email) VALUES ($1, $2)`, [code, email]);
+      code = crypto.randomBytes(16).toString('hex');
+      await db.query(
+        `INSERT INTO verification_codes (code, email) VALUES ($1, $2)
+         ON CONFLICT (email) DO UPDATE SET code = EXCLUDED.code, createdAt = CURRENT_TIMESTAMP`,
+        [code, email]
+      );
     }
 
     return NextResponse.json({ isVerified: false, code });

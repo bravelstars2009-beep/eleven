@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { notifyBookingCancelled } from '@/lib/notifications';
@@ -7,18 +8,25 @@ export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
-    await ensureSchema();
-    const body = await request.json();
-    const { id, customerEmail } = body;
-
-    if (!id || !customerEmail) {
-      return NextResponse.json({ error: 'Missing id or email' }, { status: 400 });
+    const session = await getServerSession();
+    const customerEmail = session?.user?.email;
+    if (!customerEmail) {
+      return NextResponse.json({ error: 'Необхідно увійти в акаунт' }, { status: 401 });
     }
 
+    await ensureSchema();
+    const body = await request.json();
+    const id = Number(body?.id);
+
+    if (!id || !Number.isInteger(id)) {
+      return NextResponse.json({ error: 'Некоректний номер запису' }, { status: 400 });
+    }
+
+    // Скасовувати можна виключно власний активний запис поточної сесії
     const result = await db.query(
       `UPDATE bookings
        SET status = 'cancelled'
-       WHERE id = $1 AND customerEmail = $2 AND status = 'active'
+       WHERE id = $1 AND lower(customerEmail) = lower($2) AND status = 'active'
        RETURNING id`,
       [id, customerEmail]
     );
@@ -27,7 +35,6 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Активний запис не знайдено' }, { status: 404 });
     }
 
-    // Повідомляємо майстра та адміністрацію, що слот звільнився
     notifyBookingCancelled(Number(result.rows[0].id)).catch((e) =>
       console.error('TG cancel notify failed:', e)
     );

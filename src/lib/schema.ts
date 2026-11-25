@@ -432,6 +432,13 @@ const DDL = `
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_username TEXT;
   ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_token TEXT;
   ALTER TABLE telegram_links ADD COLUMN IF NOT EXISTS username TEXT;
+
+  /* ─── Закриті серверні секрети (webhook secret, cron secret) — НІКОЛИ не віддаються в API ─── */
+  CREATE TABLE IF NOT EXISTS server_secrets (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
 `;
 
 export async function ensureSchema(): Promise<void> {

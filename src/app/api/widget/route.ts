@@ -89,12 +89,16 @@ export async function POST(req: NextRequest) {
     }
 
     const today = salonNow().date;
-    if (date < today) {
-      return NextResponse.json({ error: 'Цю дату вже не забронювати' }, { status: 400 });
+    const maxDateObj = new Date(`${today}T12:00:00Z`);
+    maxDateObj.setUTCDate(maxDateObj.getUTCDate() + 14);
+    const maxDate = maxDateObj.toISOString().slice(0, 10);
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < today || date > maxDate) {
+      return NextResponse.json({ error: 'Оберіть дату в межах найближчих 14 днів' }, { status: 400 });
     }
 
     const email = phoneKey(normalized);
-    const ip = req.headers.get('x-forwarded-for') || req.headers.get('x-real-ip') || 'unknown';
+    const ip = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || req.headers.get('x-real-ip') || 'unknown';
 
     // Стоп-лист діє і тут — інакше через віджет обходили б заборону
     const { rows: blocked } = await pool.query(`SELECT blacklisted FROM clients WHERE email = $1`, [email]);
@@ -127,8 +131,30 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Забагато спроб. Зателефонуйте, будь ласка, нам.' }, { status: 429 });
     }
 
-    const dur = Number(duration) || 60;
+    // Беремо реальні ціну та тривалість із БД (захист від підміни запиту клієнтом)
+    let resolvedName = 'Стрижка';
+    let resolvedPrice = '';
+    let dur = 60;
+    let verifiedServiceId: number | null = null;
+    if (serviceId && Number.isInteger(Number(serviceId))) {
+      const { rows: svcRows } = await pool.query(
+        `SELECT id, name, price, duration FROM services
+         WHERE id = $1 AND (barber_id = 'all' OR barber_id = $2)`,
+        [Number(serviceId), String(barberId)]
+      );
+      if (!svcRows.length) {
+        return NextResponse.json({ error: 'Послугу не знайдено для обраного майстра' }, { status: 400 });
+      }
+      verifiedServiceId = Number(svcRows[0].id);
+      resolvedName = String(svcRows[0].name || 'Стрижка');
+      resolvedPrice = String(svcRows[0].price || '');
+      dur = Math.max(15, Math.min(240, Number(svcRows[0].duration) || 60));
+    }
+
     const normSlot = normalizeSlotTime(timeSlot);
+    if (!/^\d{2}:\d{2}$/.test(normSlot)) {
+      return NextResponse.json({ error: 'Некоректний час' }, { status: 400 });
+    }
     const [h, m] = normSlot.split(':').map(Number);
     const endMinutes = h * 60 + m + dur;
     const endTime = `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`;
@@ -143,6 +169,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Цей час вже зайняли або закрили. Оберіть інший.' }, { status: 409 });
     }
 
+    const safeName = String(name).trim().slice(0, 100);
+
     const { rows: created } = await pool.query(
       `INSERT INTO bookings
          (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status,
@@ -153,12 +181,12 @@ export async function POST(req: NextRequest) {
         String(barberId),
         date,
         normSlot,
-        name.trim(),
+        safeName,
         email,
         ip,
-        serviceId || null,
-        serviceName || 'Стрижка',
-        servicePrice || '',
+        verifiedServiceId,
+        resolvedName,
+        resolvedPrice,
         dur,
         endTime,
         normalized,
@@ -166,7 +194,7 @@ export async function POST(req: NextRequest) {
       ]
     );
 
-    await upsertClient(email, name.trim(), normalized).catch((e) => console.error('CRM upsert failed:', e));
+    await upsertClient(email, safeName, normalized).catch((e) => console.error('CRM upsert failed:', e));
     notifyNewBooking(created[0].id).catch((e) => console.error('TG widget notify failed:', e));
 
     return NextResponse.json({

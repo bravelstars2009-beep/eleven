@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
 import { addDays, format, isBefore, startOfToday, parse } from 'date-fns';
 import { ensureSchema } from '@/lib/schema';
@@ -10,6 +11,9 @@ import { salonNow } from '@/lib/clock';
 
 export const dynamic = 'force-dynamic';
 
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const SLOT_TIME_RE = /^\d{2}:\d{2}$/;
+
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const action = searchParams.get('action');
@@ -18,9 +22,11 @@ export async function GET(request: Request) {
     const barberId = searchParams.get('barberId');
     const date = searchParams.get('date');
     const durationParam = searchParams.get('duration');
-    const reqDuration = parseInt(durationParam || '60', 10) || 60;
+    const reqDuration = Math.max(15, Math.min(240, parseInt(durationParam || '60', 10) || 60));
 
-    if (!barberId || !date) return NextResponse.json({ error: 'Missing params' }, { status: 400 });
+    if (!barberId || !date || !ISO_DATE_RE.test(date)) {
+      return NextResponse.json({ error: 'Missing or invalid params' }, { status: 400 });
+    }
 
     const dayState = await getBarberDayState(barberId, date, reqDuration, { hidePastToday: true });
     return NextResponse.json({
@@ -50,10 +56,15 @@ export async function GET(request: Request) {
   }
 
   if (action === 'user_bookings') {
-    const email = searchParams.get('email');
-    if (!email) return NextResponse.json({ error: 'Missing email' }, { status: 400 });
+    const session = await getServerSession();
+    const email = session?.user?.email;
+    if (!email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
     const { rows } = await db.query(
-      `SELECT id, barberId, date, timeSlot, serviceName, servicePrice, duration FROM bookings WHERE customerEmail = $1 AND status = 'active' ORDER BY date ASC, timeSlot ASC`,
+      `SELECT id, barberId, date, timeSlot, serviceName, servicePrice, duration
+       FROM bookings
+       WHERE lower(customerEmail) = lower($1) AND status = 'active'
+       ORDER BY date ASC, timeSlot ASC`,
       [email]
     );
 
@@ -75,23 +86,23 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    const body = await request.json();
-    const {
-      barberId,
-      date,
-      timeSlot: rawTimeSlot,
-      customerName,
-      customerEmail,
-      serviceId = null,
-      serviceName = null,
-      servicePrice = null,
-      duration = 60,
-    } = body;
-    const timeSlot = normalizeSlotTime(rawTimeSlot);
-    const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
+    // Авторизація обовʼязкова: email та імʼя беремо виключно із серверної сесії
+    const session = await getServerSession();
+    const customerEmail = session?.user?.email;
+    if (!customerEmail) {
+      return NextResponse.json({ error: 'Будь ласка, увійдіть через Google.' }, { status: 401 });
+    }
+    const customerName = String(session.user?.name || 'Клієнт').trim().slice(0, 100);
 
-    if (!barberId || !date || !timeSlot || !customerName || !customerEmail) {
-      return NextResponse.json({ error: 'Усі поля обовʼязкові' }, { status: 400 });
+    const body = await request.json();
+    const barberId = String(body?.barberId || '').trim();
+    const date = String(body?.date || '').trim();
+    const timeSlot = normalizeSlotTime(body?.timeSlot);
+    const serviceId = body?.serviceId ? Number(body.serviceId) : null;
+    const ipAddress = request.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || request.headers.get('x-real-ip') || 'unknown';
+
+    if (!barberId || !ISO_DATE_RE.test(date) || !SLOT_TIME_RE.test(timeSlot)) {
+      return NextResponse.json({ error: 'Оберіть майстра, дату та коректний час.' }, { status: 400 });
     }
 
     const targetDate = parse(date, 'yyyy-MM-dd', new Date());
@@ -105,14 +116,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Запис відкрито лише на 14 днів уперед' }, { status: 400 });
     }
 
-    const tgCheck = await db.query(`SELECT telegramId, phone FROM telegram_links WHERE email = $1`, [customerEmail]);
+    const tgCheck = await db.query(
+      `SELECT telegramId, phone FROM telegram_links WHERE lower(email) = lower($1)`,
+      [customerEmail]
+    );
     if (tgCheck.rows.length === 0) {
       return NextResponse.json({ error: 'Будь ласка, підтвердіть акаунт через Telegram.' }, { status: 403 });
     }
 
     await ensureSchema();
 
-    const blacklist = await db.query(`SELECT blacklisted FROM clients WHERE email = $1`, [customerEmail]);
+    const blacklist = await db.query(`SELECT blacklisted FROM clients WHERE lower(email) = lower($1)`, [customerEmail]);
     if (blacklist.rows[0]?.blacklisted) {
       return NextResponse.json(
         { error: 'Онлайн-запис для вашого акаунта закрито. Зателефонуйте, будь ласка, адміністратору.' },
@@ -121,7 +135,7 @@ export async function POST(request: Request) {
     }
 
     const activeBookingsRes = await db.query(
-      `SELECT count(*) as count FROM bookings WHERE customerEmail = $1 AND status = 'active' AND date >= $2`,
+      `SELECT count(*) as count FROM bookings WHERE lower(customerEmail) = lower($1) AND status = 'active' AND date >= $2`,
       [customerEmail, format(today, 'yyyy-MM-dd')]
     );
 
@@ -132,16 +146,38 @@ export async function POST(request: Request) {
       );
     }
 
-    const dur = parseInt(String(duration), 10) || 60;
+    // Ціну, назву й тривалість беремо з бази даних (захист від підміни параметрів у браузері)
+    let serviceName = 'Стрижка';
+    let servicePrice = '';
+    let dur = 60;
+    let verifiedServiceId: number | null = null;
+
+    if (serviceId && Number.isInteger(serviceId)) {
+      const { rows: svcRows } = await db.query(
+        `SELECT id, name, price, duration FROM services
+         WHERE id = $1 AND (barber_id = 'all' OR barber_id = $2)`,
+        [serviceId, barberId]
+      );
+      if (!svcRows.length) {
+        return NextResponse.json({ error: 'Обрану послугу не знайдено для цього майстра.' }, { status: 400 });
+      }
+      verifiedServiceId = Number(svcRows[0].id);
+      serviceName = String(svcRows[0].name || 'Стрижка');
+      servicePrice = String(svcRows[0].price || '');
+      dur = Math.max(15, Math.min(240, Number(svcRows[0].duration) || 60));
+    }
 
     // Єдина перевірка доступності: враховує вихідні, табель, точково закриті години та активні записи
-    const dayState = await getBarberDayState(String(barberId), date, dur, { hidePastToday: true });
+    const dayState = await getBarberDayState(barberId, date, dur, { hidePastToday: true });
     if (!dayState.working) {
       return NextResponse.json({ error: 'Цього дня майстер не працює.' }, { status: 409 });
     }
     const targetSlot = dayState.availableSlots.find((s) => s.time === timeSlot);
     if (!targetSlot || !targetSlot.available) {
-      return NextResponse.json({ error: 'Цей час або інтервал вже зайнято чи закрито для обраного майстра.' }, { status: 409 });
+      return NextResponse.json(
+        { error: 'Цей час або інтервал вже зайнято чи закрито для обраного майстра.' },
+        { status: 409 }
+      );
     }
 
     const ipCheckRes = await db.query(
@@ -172,7 +208,7 @@ export async function POST(request: Request) {
         customerName,
         customerEmail,
         ipAddress,
-        serviceId,
+        verifiedServiceId,
         serviceName,
         servicePrice,
         dur,
@@ -183,18 +219,13 @@ export async function POST(request: Request) {
 
     const bookingId = insertRes.rows[0].id;
 
-    // Картка клієнта в CRM
     await upsertClient(customerEmail, customerName, tgCheck.rows[0]?.phone).catch((e) =>
       console.error('CRM upsert failed:', e)
     );
 
-    // Підтвердження клієнту в Telegram
     sendBookingConfirmation(bookingId).catch((e) => console.error('TG confirmation failed:', e));
-
-    // Миттєве сповіщення майстру та адміністраторам у Telegram
     notifyNewBooking(bookingId).catch((e) => console.error('TG staff notification failed:', e));
 
-    // Web Push адміністраторам
     import('@/lib/push')
       .then(({ sendPushToAdmins }) => {
         sendPushToAdmins(

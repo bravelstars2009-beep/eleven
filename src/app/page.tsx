@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useId } from "react";
+import { useState, useEffect, useRef, useId, Fragment, type ReactNode } from "react";
 import Link from "next/link";
 import { format, addDays } from "date-fns";
 import { uk } from "date-fns/locale";
@@ -47,6 +47,21 @@ function useFadeIn() {
     return () => observer.disconnect();
   }, []);
   return ref;
+}
+
+/** Безпечний рендер заголовка без dangerouslySetInnerHTML: підтримує лише <br/> та <em>…</em>. */
+function renderSafeHeroTitle(raw: string): ReactNode {
+  const tokens = String(raw || "").split(/(<br\s*\/?>|<em>[\s\S]*?<\/em>)/gi);
+  return tokens.map((part, idx) => {
+    if (!part) return null;
+    if (/^<br\s*\/?>$/i.test(part)) return <br key={idx} />;
+    const emMatch = part.match(/^<em>([\s\S]*?)<\/em>$/i);
+    if (emMatch) {
+      const inner = emMatch[1].replace(/<[^>]*>/g, "");
+      return <em key={idx}>{inner}</em>;
+    }
+    return <Fragment key={idx}>{part.replace(/<[^>]*>/g, "")}</Fragment>;
+  });
 }
 
 export default function Home() {
@@ -143,7 +158,7 @@ export default function Home() {
   const fetchUserBookings = async () => {
     if (!session?.user?.email) return;
     try {
-      const res = await fetch("/api/bookings?action=user_bookings&email=" + session.user.email);
+      const res = await fetch("/api/bookings?action=user_bookings");
       const data = await res.json();
       if (data.bookings) setActiveBookings(data.bookings);
     } catch {}
@@ -152,7 +167,7 @@ export default function Home() {
   const checkVerification = async () => {
     if (!session?.user?.email) return;
     try {
-      const res = await fetch("/api/user/status?email=" + session.user.email);
+      const res = await fetch("/api/user/status");
       const data = await res.json();
       if (data.isVerified) {
         setIsVerified(true);
@@ -356,7 +371,7 @@ export default function Home() {
             )}
           </div>
 
-          <h1 dangerouslySetInnerHTML={{ __html: heroTitle }} />
+          <h1>{renderSafeHeroTitle(heroTitle)}</h1>
 
           <p className="hero-description">{heroDescription}</p>
 

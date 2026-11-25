@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { REVENUE_SQL } from '@/lib/crm';
@@ -6,10 +7,11 @@ import { round2, toNumber } from '@/lib/money';
 
 export const dynamic = 'force-dynamic';
 
-/** Історія візитів для особистого кабінету: активні записи + минулі візити. */
-export async function GET(request: Request) {
-  const email = new URL(request.url).searchParams.get('email');
-  if (!email) return NextResponse.json({ error: 'Missing email' }, { status: 400 });
+/** Історія візитів для особистого кабінету: повертає лише записи поточного авторизованого клієнта. */
+export async function GET() {
+  const session = await getServerSession();
+  const email = session?.user?.email;
+  if (!email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   try {
     await ensureSchema();
@@ -23,7 +25,7 @@ export async function GET(request: Request) {
        FROM bookings b
        LEFT JOIN barbers br ON br.id::text = b.barberId
        LEFT JOIN reviews r ON r.booking_id = b.id
-       WHERE b.customerEmail = $1
+       WHERE lower(b.customerEmail) = lower($1)
        ORDER BY b.date DESC, b.timeSlot DESC
        LIMIT 60`,
       [email]

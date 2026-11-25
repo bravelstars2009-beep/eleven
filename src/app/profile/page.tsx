@@ -76,8 +76,8 @@ export default function ProfilePage() {
       redirect("/");
     }
     if (status === "authenticated" && session?.user?.email) {
-      // Fetch bookings
-      fetch("/api/bookings/user?email=" + session.user.email)
+      // Fetch bookings (сервер бере email виключно із захищеної сесії)
+      fetch("/api/bookings/user")
         .then(res => res.json())
         .then(data => {
           setBookings(data.bookings || []);
