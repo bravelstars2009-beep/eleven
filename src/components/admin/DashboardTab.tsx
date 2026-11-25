@@ -174,6 +174,9 @@ export function DashboardTab({
           <div className="card">
             <div className="section-title">Швидкі дії</div>
             <div className="quick-grid" style={{ marginTop: 12 }}>
+              <button className="quick-action" onClick={() => onNavigate('calendar')}>
+                <span><IconCalendar size={16} /></span> Календар / закрити час
+              </button>
               <button className="quick-action" onClick={() => onNavigate('bookings')}>
                 <span><IconCheck size={16} /></span> Провести візит
               </button>
@@ -182,9 +185,6 @@ export function DashboardTab({
               </button>
               <button className="quick-action" onClick={() => onNavigate('clients')}>
                 <span><IconUsers size={16} /></span> Знайти клієнта
-              </button>
-              <button className="quick-action" onClick={() => onNavigate('inventory')}>
-                <span><IconPlus size={16} /></span> Прихід на склад
               </button>
             </div>
           </div>

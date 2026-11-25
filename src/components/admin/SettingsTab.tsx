@@ -105,7 +105,21 @@ export function SettingsTab({
       </div>
 
       <div className="card">
-        <div className="card-title">Головна сторінка</div>
+        <div className="card-title">Головна сторінка та сезонне оформлення</div>
+        <div className="form-field" style={{ marginBottom: 14 }}>
+          <label>Святкова тема головної сторінки</label>
+          <select
+            className="field"
+            value={settings.festive_theme || 'new_year'}
+            onChange={(e) => set({ festive_theme: e.target.value })}
+          >
+            <option value="new_year">Новорічна (гірлянда, сніг, зимове сяйво)</option>
+            <option value="none">Класична (без сезонних ефектів)</option>
+          </select>
+          <span className="field-hint">
+            Вимкніть після свят одним кліком — дизайн повернеться до класичного темного стилю.
+          </span>
+        </div>
         <div className="form-field" style={{ marginBottom: 14 }}>
           <label>Заголовок (можна вживати &lt;br/&gt; та &lt;em&gt;курсив&lt;/em&gt;)</label>
           <input className="field" value={settings.hero_title} onChange={(e) => set({ hero_title: e.target.value })} />

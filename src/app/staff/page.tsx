@@ -12,7 +12,9 @@ import {
   IconPhone,
   IconAlert,
   IconNote,
+  IconLock,
 } from '@/components/Icons';
+import { CalendarTab } from '@/components/admin/CalendarTab';
 
 function money(n: number) {
   return `${Number(n || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн`;
@@ -43,7 +45,7 @@ export default function StaffPage() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'schedule' | 'money' | 'reviews'>('schedule');
+  const [tab, setTab] = useState<'calendar' | 'schedule' | 'money' | 'reviews'>('calendar');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -213,8 +215,11 @@ export default function StaffPage() {
         )}
 
         <div className="admin-tabs">
+          <button className={`admin-tab ${tab === 'calendar' ? 'active' : ''}`} onClick={() => setTab('calendar')}>
+            <IconLock size={15} /> Календар і години
+          </button>
           <button className={`admin-tab ${tab === 'schedule' ? 'active' : ''}`} onClick={() => setTab('schedule')}>
-            <IconCalendar size={15} /> Мій графік
+            <IconCalendar size={15} /> Найближчі візити
             <span className="admin-tab-count">{data?.upcoming?.length ?? 0}</span>
           </button>
           <button className={`admin-tab ${tab === 'money' ? 'active' : ''}`} onClick={() => setTab('money')}>
@@ -225,6 +230,10 @@ export default function StaffPage() {
             <span className="admin-tab-count">{data?.reviews?.length ?? 0}</span>
           </button>
         </div>
+
+        {tab === 'calendar' && (
+          <CalendarTab lockedBarberId={data?.profile?.barberId} onBookingChanged={load} />
+        )}
 
         {tab === 'schedule' && (
           data?.upcoming?.length === 0 ? (

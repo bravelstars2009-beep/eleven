@@ -10,6 +10,7 @@ import {
   type InlineButton,
 } from './telegram';
 import { formatUAH, parsePrice, toNumber } from './money';
+import { formatHumanDateUK } from './slots';
 
 /**
  * Автоматизація комунікації: підтвердження, нагадування за 2 години
@@ -60,6 +61,89 @@ export async function sendBookingConfirmation(bookingId: number) {
         `\n\nЗа дві години до візиту надішлемо нагадування. Скасувати запис можна в особистому кабінеті на сайті.`
     );
   });
+}
+
+/**
+ * Миттєве сповіщення майстру та адміністраторам у Telegram про новий запис
+ * з інлайн-кнопками для керування прямо в чаті (відкрити день, виконати, скасувати).
+ */
+export async function notifyNewBooking(bookingId: number, options?: { excludeChatId?: string | null }) {
+  const { rows } = await pool.query(
+    `SELECT b.*, COALESCE(t.phone, b.guest_phone) AS customer_phone, br.name AS barber_name
+     FROM bookings b
+     LEFT JOIN telegram_links t ON t.email = b.customerEmail
+     LEFT JOIN barbers br ON br.id::text = b.barberId
+     WHERE b.id = $1`,
+    [bookingId]
+  );
+  const b = rows[0];
+  if (!b) return 0;
+
+  const sourceLabel =
+    b.source === 'phone'
+      ? '📞 Запис по телефону'
+      : b.source === 'widget'
+      ? '🌐 Запис із віджета'
+      : '💈 Новий онлайн-запис';
+
+  const price = parsePrice(b.serviceprice);
+  const lines = [
+    `<b>${sourceLabel} #${b.id}</b>`,
+    ``,
+    `✂️ <b>Майстер:</b> ${escapeHtml(b.barber_name || `#${b.barberid}`)}`,
+    `📅 <b>Дата:</b> ${escapeHtml(formatHumanDateUK(b.date))}`,
+    `🕒 <b>Час:</b> ${escapeHtml(b.timeslot)}${b.endtime ? ` – ${escapeHtml(b.endtime)}` : ''} (${b.duration || 60} хв)`,
+    `🪒 <b>Послуга:</b> ${escapeHtml(b.servicename || 'Стрижка')}${price ? ` · ${escapeHtml(formatUAH(price))}` : ''}`,
+    `👤 <b>Клієнт:</b> ${escapeHtml(b.customername || 'Клієнт')}`,
+  ];
+  if (b.customer_phone) {
+    const cleanPhone = String(b.customer_phone).startsWith('+') ? b.customer_phone : `+${b.customer_phone}`;
+    lines.push(`📱 <b>Телефон:</b> ${escapeHtml(cleanPhone)}`);
+  }
+  if (b.admin_note) {
+    lines.push(`📝 <b>Примітка:</b> ${escapeHtml(b.admin_note)}`);
+  }
+
+  const keyboard: InlineButton[][] = [
+    [{ text: '📅 Розклад на цей день', callback_data: `cal:day:${b.barberid}:${b.date}` }],
+    [
+      { text: '✅ Виконано', callback_data: `cal:bk:done:${b.id}` },
+      { text: '❌ Скасувати', callback_data: `cal:bk:cancel:${b.id}` },
+    ],
+  ];
+
+  return notifyStaff(lines.join('\n'), String(b.barberid), keyboard, options);
+}
+
+/** Сповіщення майстру та адмінам, коли клієнт скасовує свій запис на сайті. */
+export async function notifyBookingCancelled(bookingId: number) {
+  const { rows } = await pool.query(
+    `SELECT b.*, COALESCE(t.phone, b.guest_phone) AS customer_phone, br.name AS barber_name
+     FROM bookings b
+     LEFT JOIN telegram_links t ON t.email = b.customerEmail
+     LEFT JOIN barbers br ON br.id::text = b.barberId
+     WHERE b.id = $1`,
+    [bookingId]
+  );
+  const b = rows[0];
+  if (!b) return 0;
+
+  const lines = [
+    `⚠️ <b>Клієнт скасував запис #${b.id}</b>`,
+    ``,
+    `✂️ <b>Майстер:</b> ${escapeHtml(b.barber_name || `#${b.barberid}`)}`,
+    `📅 <b>Дата:</b> ${escapeHtml(formatHumanDateUK(b.date))} о ${escapeHtml(b.timeslot)}`,
+    `🪒 <b>Послуга:</b> ${escapeHtml(b.servicename || 'Стрижка')}`,
+    `👤 <b>Клієнт:</b> ${escapeHtml(b.customername || 'Клієнт')}${b.customer_phone ? ` (${escapeHtml(b.customer_phone)})` : ''}`,
+    ``,
+    `<i>Цей час знову відкритий для запису.</i>`,
+  ];
+
+  const keyboard: InlineButton[][] = [
+    [{ text: '📅 Відкрити цей день', callback_data: `cal:day:${b.barberid}:${b.date}` }],
+  ];
+
+  return notifyStaff(lines.join('\n'), String(b.barberid), keyboard);
 }
 
 /** Нагадування за REMINDER_LEAD_MINUTES хвилин + точка на карті. */

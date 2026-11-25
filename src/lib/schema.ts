@@ -407,6 +407,31 @@ const DDL = `
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_method TEXT;
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS payment_ref INTEGER;
   ALTER TABLE bookings ADD COLUMN IF NOT EXISTS discount NUMERIC(10,2) NOT NULL DEFAULT 0;
+
+  /* ─── Персональне блокування / відкриття годин на конкретну дату ───
+     Дозволяє закрити 12:30 лише на один день (наприклад, запис по телефону або обід),
+     не чіпаючи шаблон для всіх понеділків. kind: 'block' | 'open'. */
+  CREATE TABLE IF NOT EXISTS blocked_slots (
+    id SERIAL PRIMARY KEY,
+    barber_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time_slot TEXT NOT NULL,
+    duration INTEGER NOT NULL DEFAULT 30,
+    kind TEXT NOT NULL DEFAULT 'block',
+    reason TEXT DEFAULT 'Закрито майстром',
+    author TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_blocked_slot_unique
+    ON blocked_slots (barber_id, date, time_slot);
+  CREATE INDEX IF NOT EXISTS idx_blocked_slots_day
+    ON blocked_slots (barber_id, date);
+
+  /* ─── Telegram майстрів: прив'язка за номером, @username або 1-клік посиланням ─── */
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_phone TEXT;
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_username TEXT;
+  ALTER TABLE barbers ADD COLUMN IF NOT EXISTS telegram_token TEXT;
+  ALTER TABLE telegram_links ADD COLUMN IF NOT EXISTS username TEXT;
 `;
 
 export async function ensureSchema(): Promise<void> {
@@ -484,6 +509,24 @@ export async function ensureSchema(): Promise<void> {
           [branchId]
         );
       }
+
+      /* Персональний токен для швидкої прив'язки майстра в Telegram-боті */
+      await pool.query(`
+        UPDATE barbers
+        SET telegram_token = md5(random()::text || id::text || clock_timestamp()::text)
+        WHERE telegram_token IS NULL OR telegram_token = ''
+      `);
+
+      /* Автоматична прив'язка telegram_id майстрів із staff -> telegram_links або за телефоном */
+      await pool.query(`
+        UPDATE barbers br
+        SET telegram_id = tl.telegramId,
+            telegram_phone = COALESCE(NULLIF(br.telegram_phone, ''), tl.phone)
+        FROM staff st
+        JOIN telegram_links tl ON lower(tl.email) = lower(st.email)
+        WHERE st.barber_id = br.id::text
+          AND (br.telegram_id IS NULL OR br.telegram_id = '')
+      `).catch(() => {});
     })().catch((err) => {
       ready = null;
       throw err;

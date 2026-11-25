@@ -144,6 +144,11 @@ export function BookingsTab({
                             віджет
                           </span>
                         )}
+                        {b.source === 'phone' && (
+                          <span className="badge accent" style={{ marginLeft: 6, fontSize: 10 }} title="Додано вручну по телефону">
+                            по телефону
+                          </span>
+                        )}
                       </div>
                       <div className="cell-sub">
                         {b.customerphone || (String(b.customeremail).endsWith('@phone.local') ? '' : b.customeremail)}

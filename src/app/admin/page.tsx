@@ -5,6 +5,7 @@ import Link from 'next/link';
 
 import { AdminNav, type NavGroup } from '@/components/admin/AdminNav';
 import { DashboardTab } from '@/components/admin/DashboardTab';
+import { CalendarTab } from '@/components/admin/CalendarTab';
 import { BookingsTab } from '@/components/admin/BookingsTab';
 import { ClientsTab } from '@/components/admin/ClientsTab';
 import { PayrollTab } from '@/components/admin/PayrollTab';
@@ -31,11 +32,13 @@ const DEFAULT_SETTINGS = {
   phone: '', email: '', address: '', time_slots: '', days_off: '',
   admin_push_filter: 'all', hero_title: '', hero_description: '',
   map_lat: '', map_lng: '', map_url: '', payroll_reminder_day: '',
+  festive_theme: 'new_year',
 };
 
 /** Заголовок і підзаголовок для кожного розділу — щоб було зрозуміло, де ти. */
 const PAGES: Record<string, { title: string; subtitle: string }> = {
   dashboard: { title: 'Огляд', subtitle: 'Що відбувається сьогодні' },
+  calendar: { title: 'Календар', subtitle: 'Закриття годин на конкретну дату та записи по телефону' },
   bookings: { title: 'Журнал записів', subtitle: 'Проведення візитів, статуси, історія' },
   clients: { title: 'Клієнти', subtitle: 'Картки, мітки, формули та історія візитів' },
   payroll: { title: 'Зарплата', subtitle: 'Оклад, відсоток, премії та виплати' },
@@ -239,8 +242,9 @@ export default function AdminPage() {
       label: 'Робота',
       items: [
         { id: 'dashboard', label: 'Огляд', icon: <IconGrid size={17} />, perm: '*' },
-        { id: 'analytics', label: 'Аналітика', icon: <IconChart size={17} />, perm: 'finance.view' },
+        { id: 'calendar', label: 'Календар', icon: <IconCalendar size={17} />, perm: 'bookings.view.all' },
         { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={17} />, perm: 'bookings.view.all', count: upcoming, alert: pendingClosure > 0 },
+        { id: 'analytics', label: 'Аналітика', icon: <IconChart size={17} />, perm: 'finance.view' },
         { id: 'clients', label: 'Клієнти', icon: <IconUsers size={17} />, perm: 'clients.view' },
       ],
     },
@@ -289,6 +293,7 @@ export default function AdminPage() {
 
   const content: Record<string, ReactNode> = {
     dashboard: <DashboardTab onNavigate={go} branch={branch} />,
+    calendar: <CalendarTab onBookingChanged={loadBookings} />,
     bookings: <BookingsTab bookings={bookings} barbers={barbers} pendingClosure={pendingClosure} onRefresh={loadBookings} />,
     clients: <ClientsTab barbers={barbers} />,
     payroll: <PayrollTab barbers={barbers} branch={branch} />,

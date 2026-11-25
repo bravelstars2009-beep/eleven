@@ -3,8 +3,10 @@ import db from '@/lib/db';
 import { addDays, format, isBefore, startOfToday, parse } from 'date-fns';
 import { ensureSchema } from '@/lib/schema';
 import { upsertClient } from '@/lib/crm';
-import { sendBookingConfirmation } from '@/lib/notifications';
+import { sendBookingConfirmation, notifyNewBooking } from '@/lib/notifications';
 import { branchOfBarber } from '@/lib/branches';
+import { getBarberDayState, normalizeSlotTime, shiftDateISO } from '@/lib/slots';
+import { salonNow } from '@/lib/clock';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,125 +22,31 @@ export async function GET(request: Request) {
 
     if (!barberId || !date) return NextResponse.json({ error: 'Missing params' }, { status: 400 });
 
-    let customSlots: string[] = [];
-    try {
-      // First get barber-specific time_slots
-      let barberRes = null;
-      try {
-        barberRes = await db.query(`SELECT time_slots FROM barbers WHERE id = $1`, [barberId]);
-      } catch (err) {
-        // time_slots column might not exist yet
-      }
-      
-      let slotsStr = barberRes?.rows[0]?.time_slots;
-      
-      if (!slotsStr) {
-        // Fallback to global settings
-        const settingsRes = await db.query(`SELECT value FROM site_settings WHERE key = 'time_slots'`);
-        slotsStr = settingsRes.rows[0]?.value;
-      }
-      
-      if (slotsStr) {
-        if (slotsStr.startsWith('{')) {
-          try {
-            const parsed = JSON.parse(slotsStr);
-            const [year, month, day] = date.split('-');
-            const dateObj = new Date(Number(year), Number(month) - 1, Number(day));
-            const dayStr = dateObj.getDay().toString();
-            customSlots = parsed[dayStr] || [];
-          } catch(e) {}
-        } else {
-          customSlots = slotsStr.split(',').map((s: string) => s.trim()).filter(Boolean);
-        }
-      }
-    } catch (err) {}
-
-    // Табель перекриває загальні правила: якщо на цей день заданий рядок,
-    // саме він вирішує, чи працює майстер і в які години
-    let shift: { working: boolean; start?: string | null; end?: string | null } | null = null;
-    try {
-      await ensureSchema();
-      const shiftRes = await db.query(
-        `SELECT is_working, start_time, end_time FROM work_schedule WHERE barber_id = $1 AND date = $2`,
-        [String(barberId), date]
-      );
-      if (shiftRes.rows.length) {
-        shift = {
-          working: shiftRes.rows[0].is_working !== false,
-          start: shiftRes.rows[0].start_time,
-          end: shiftRes.rows[0].end_time,
-        };
-      }
-    } catch (err) {
-      // табель ще не створений — працюємо за загальними правилами
-    }
-
-    if (shift && !shift.working) {
-      return NextResponse.json({ availableSlots: [], dayOff: true });
-    }
-
-    // Отримуємо всі активні записи для цього майстра на цю дату
-    const { rows } = await db.query(
-      `SELECT timeSlot, duration, endTime FROM bookings WHERE barberId = $1 AND date = $2 AND status = 'active'`,
-      [barberId, date]
-    );
-
-    const timeToMins = (t: string) => {
-      const parts = t.split(':').map(Number);
-      return (parts[0] || 0) * 60 + (parts[1] || 0);
-    };
-
-    const minsToTime = (m: number) => {
-      const h = Math.floor(m / 60);
-      const min = m % 60;
-      return `${h.toString().padStart(2, '0')}:${min.toString().padStart(2, '0')}`;
-    };
-
-    // Будуємо зайняті інтервали [start, end)
-    const bookedIntervals = rows.map(r => {
-      const start = timeToMins(r.timeslot);
-      const dur = r.duration ? parseInt(r.duration, 10) : 60;
-      return { start, end: start + dur };
+    const dayState = await getBarberDayState(barberId, date, reqDuration, { hidePastToday: true });
+    return NextResponse.json({
+      availableSlots: dayState.availableSlots,
+      dayOff: !dayState.working,
+      dayOffReason: dayState.dayOffReason,
     });
+  }
 
-    let allSlots: string[] = [];
-    if (customSlots.length > 0) {
-      allSlots = customSlots;
-    } else {
-      // Генеруємо слоти кожні 30 хвилин від 10:00 до 23:00
-      let startHour = 10;
-      let endHour = 23;
-      for (let m = startHour * 60; m <= (endHour * 60) + 30; m += 30) {
-        allSlots.push(minsToTime(m));
-      }
-    }
-
-    // Межі зміни з табеля, якщо вони задані на цей день
-    const shiftStart = shift?.start ? timeToMins(shift.start) : null;
-    const shiftEnd = shift?.end ? timeToMins(shift.end) : null;
-
-    const availableSlots = allSlots
-      .filter(slot => {
-        if (shiftStart === null || shiftEnd === null) return true;
-        const start = timeToMins(slot);
-        return start >= shiftStart && start + reqDuration <= shiftEnd;
-      })
-      .map(slot => {
-        const slotStart = timeToMins(slot);
-        const slotEnd = slotStart + reqDuration;
-
-        // Перетин є, якщо slotStart < b.end && slotEnd > b.start
-        const hasOverlap = bookedIntervals.some(b => {
-          return slotStart < b.end && slotEnd > b.start;
-        });
-
+  /** Статус наступних 14 днів для майстра — щоб календар на головній враховував табель та точкові вихідні. */
+  if (action === 'calendar_days') {
+    const barberId = searchParams.get('barberId');
+    if (!barberId) return NextResponse.json({ error: 'Missing barberId' }, { status: 400 });
+    const today = salonNow().date;
+    const dates = Array.from({ length: 14 }, (_, i) => shiftDateISO(today, i));
+    const states = await Promise.all(
+      dates.map(async (d) => {
+        const st = await getBarberDayState(barberId, d, 30, { hidePastToday: true });
         return {
-          time: slot,
-          available: !hasOverlap
+          date: d,
+          working: st.working,
+          freeCount: st.availableSlots.filter((s) => s.available).length,
         };
-      });
-
-    return NextResponse.json({ availableSlots });
+      })
+    );
+    return NextResponse.json({ days: states });
   }
 
   if (action === 'user_bookings') {
@@ -148,17 +56,17 @@ export async function GET(request: Request) {
       `SELECT id, barberId, date, timeSlot, serviceName, servicePrice, duration FROM bookings WHERE customerEmail = $1 AND status = 'active' ORDER BY date ASC, timeSlot ASC`,
       [email]
     );
-    
-    const bookings = rows.map(r => ({
+
+    const bookings = rows.map((r) => ({
       id: r.id,
       barberId: r.barberid,
       date: r.date,
       timeSlot: r.timeslot,
       serviceName: r.servicename || 'Стрижка',
       servicePrice: r.serviceprice || '',
-      duration: r.duration || 60
+      duration: r.duration || 60,
     }));
-    
+
     return NextResponse.json({ bookings });
   }
 
@@ -168,11 +76,22 @@ export async function GET(request: Request) {
 export async function POST(request: Request) {
   try {
     const body = await request.json();
-    const { barberId, date, timeSlot, customerName, customerEmail, serviceId = null, serviceName = null, servicePrice = null, duration = 60 } = body;
+    const {
+      barberId,
+      date,
+      timeSlot: rawTimeSlot,
+      customerName,
+      customerEmail,
+      serviceId = null,
+      serviceName = null,
+      servicePrice = null,
+      duration = 60,
+    } = body;
+    const timeSlot = normalizeSlotTime(rawTimeSlot);
     const ipAddress = request.headers.get('x-forwarded-for') || request.headers.get('x-real-ip') || 'unknown';
 
     if (!barberId || !date || !timeSlot || !customerName || !customerEmail) {
-      return NextResponse.json({ error: 'All fields are required' }, { status: 400 });
+      return NextResponse.json({ error: 'Усі поля обовʼязкові' }, { status: 400 });
     }
 
     const targetDate = parse(date, 'yyyy-MM-dd', new Date());
@@ -180,10 +99,10 @@ export async function POST(request: Request) {
     const maxDate = addDays(today, 14);
 
     if (isBefore(targetDate, today)) {
-      return NextResponse.json({ error: 'Нельзя записаться на прошедшую дату' }, { status: 400 });
+      return NextResponse.json({ error: 'Неможливо записатися на минулу дату' }, { status: 400 });
     }
     if (targetDate > maxDate) {
-      return NextResponse.json({ error: 'Запись открыта только на 14 дней вперед' }, { status: 400 });
+      return NextResponse.json({ error: 'Запис відкрито лише на 14 днів уперед' }, { status: 400 });
     }
 
     const tgCheck = await db.query(`SELECT telegramId, phone FROM telegram_links WHERE email = $1`, [customerEmail]);
@@ -201,45 +120,65 @@ export async function POST(request: Request) {
       );
     }
 
-    const activeBookingsRes = await db.query(`SELECT count(*) as count FROM bookings WHERE customerEmail = $1 AND status = 'active' AND date >= $2`, [customerEmail, format(today, 'yyyy-MM-dd')]);
-    
-    if (parseInt(activeBookingsRes.rows[0].count, 10) >= 1) {
-      return NextResponse.json({ error: 'У вас уже є 1 активний запис. Спочатку скасуйте його, щоб створити новий.' }, { status: 403 });
-    }
-
-    // Перевірка на перетин у часі для конкретного майстра (з урахуванням тривалості)
-    const reqStartMins = timeSlot.split(':').map(Number)[0] * 60 + timeSlot.split(':').map(Number)[1];
-    const reqEndMins = reqStartMins + (parseInt(duration, 10) || 60);
-
-    const existRes = await db.query(
-      `SELECT timeSlot, duration FROM bookings WHERE barberId = $1 AND date = $2 AND status = 'active'`,
-      [barberId, date]
+    const activeBookingsRes = await db.query(
+      `SELECT count(*) as count FROM bookings WHERE customerEmail = $1 AND status = 'active' AND date >= $2`,
+      [customerEmail, format(today, 'yyyy-MM-dd')]
     );
 
-    const hasConflict = existRes.rows.some(b => {
-      const bStart = b.timeslot.split(':').map(Number)[0] * 60 + b.timeslot.split(':').map(Number)[1];
-      const bEnd = bStart + (b.duration ? parseInt(b.duration, 10) : 60);
-      return reqStartMins < bEnd && reqEndMins > bStart;
-    });
-
-    if (hasConflict) {
-      return NextResponse.json({ error: 'Цей час або інтервал вже зайнято для обраного майстра.' }, { status: 409 });
+    if (parseInt(activeBookingsRes.rows[0].count, 10) >= 1) {
+      return NextResponse.json(
+        { error: 'У вас уже є 1 активний запис. Спочатку скасуйте його, щоб створити новий.' },
+        { status: 403 }
+      );
     }
 
-    const ipCheckRes = await db.query(`SELECT count(*) as count FROM bookings WHERE ipAddress = $1 AND status = 'active' AND date >= $2`, [ipAddress, format(today, 'yyyy-MM-dd')]);
-    
+    const dur = parseInt(String(duration), 10) || 60;
+
+    // Єдина перевірка доступності: враховує вихідні, табель, точково закриті години та активні записи
+    const dayState = await getBarberDayState(String(barberId), date, dur, { hidePastToday: true });
+    if (!dayState.working) {
+      return NextResponse.json({ error: 'Цього дня майстер не працює.' }, { status: 409 });
+    }
+    const targetSlot = dayState.availableSlots.find((s) => s.time === timeSlot);
+    if (!targetSlot || !targetSlot.available) {
+      return NextResponse.json({ error: 'Цей час або інтервал вже зайнято чи закрито для обраного майстра.' }, { status: 409 });
+    }
+
+    const ipCheckRes = await db.query(
+      `SELECT count(*) as count FROM bookings WHERE ipAddress = $1 AND status = 'active' AND date >= $2`,
+      [ipAddress, format(today, 'yyyy-MM-dd')]
+    );
+
     if (ipAddress !== 'unknown' && parseInt(ipCheckRes.rows[0].count, 10) >= 5) {
-      return NextResponse.json({ error: 'Слишком много активных записей с вашего устройства. Пожалуйста, отмените предыдущие.' }, { status: 429 });
+      return NextResponse.json(
+        { error: 'Забагато активних записів із вашого пристрою. Скасуйте попередні.' },
+        { status: 429 }
+      );
     }
 
-    const endTimeMins = reqEndMins;
-    const endH = Math.floor(endTimeMins / 60);
-    const endM = endTimeMins % 60;
+    const reqStartMins = timeSlot.split(':').map(Number)[0] * 60 + timeSlot.split(':').map(Number)[1];
+    const reqEndMins = reqStartMins + dur;
+    const endH = Math.floor(reqEndMins / 60);
+    const endM = reqEndMins % 60;
     const endTimeStr = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
 
     const insertRes = await db.query(
-      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, branch_id) VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12) RETURNING id`,
-      [barberId, date, timeSlot, customerName, customerEmail, ipAddress, serviceId, serviceName, servicePrice, duration, endTimeStr, await branchOfBarber(barberId)]
+      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, branch_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12) RETURNING id`,
+      [
+        barberId,
+        date,
+        timeSlot,
+        customerName,
+        customerEmail,
+        ipAddress,
+        serviceId,
+        serviceName,
+        servicePrice,
+        dur,
+        endTimeStr,
+        await branchOfBarber(barberId),
+      ]
     );
 
     const bookingId = insertRes.rows[0].id;
@@ -252,14 +191,22 @@ export async function POST(request: Request) {
     // Підтвердження клієнту в Telegram
     sendBookingConfirmation(bookingId).catch((e) => console.error('TG confirmation failed:', e));
 
+    // Миттєве сповіщення майстру та адміністраторам у Telegram
+    notifyNewBooking(bookingId).catch((e) => console.error('TG staff notification failed:', e));
+
     // Web Push адміністраторам
-    import('@/lib/push').then(({ sendPushToAdmins }) => {
-      sendPushToAdmins({
-        title: 'Новий запис',
-        body: `${customerName} — ${date} о ${timeSlot}. Послуга: ${serviceName || 'Стрижка'}`,
-        url: '/admin'
-      }, barberId);
-    }).catch(e => console.error("Failed to load push module:", e));
+    import('@/lib/push')
+      .then(({ sendPushToAdmins }) => {
+        sendPushToAdmins(
+          {
+            title: 'Новий запис',
+            body: `${customerName} — ${date} о ${timeSlot}. Послуга: ${serviceName || 'Стрижка'}`,
+            url: '/admin',
+          },
+          barberId
+        );
+      })
+      .catch((e) => console.error('Failed to load push module:', e));
 
     return NextResponse.json({ success: true, bookingId });
   } catch (error) {
@@ -267,4 +214,3 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
-

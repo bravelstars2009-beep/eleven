@@ -18,6 +18,7 @@ const DEFAULTS: Record<string, string> = {
   map_lng: '',
   map_url: '',
   payroll_reminder_day: '',
+  festive_theme: 'new_year',
 };
 
 /** Ключі, які дозволено писати з адмінки. */

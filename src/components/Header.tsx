@@ -2,7 +2,8 @@
 import Link from "next/link";
 import { useSession, signIn } from "next-auth/react";
 import { useEffect, useState } from "react";
-import { IconBell, IconDownload } from "@/components/Icons";
+import { IconBell, IconDownload, IconSnowflake } from "@/components/Icons";
+import { FestiveGarland, useFestivePaused } from "@/components/FestiveEffects";
 
 const VAPID_PUBLIC =
   "BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc";
@@ -16,13 +17,13 @@ function urlBase64ToUint8Array(base64String: string) {
   return output;
 }
 
-export function Header() {
+export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) {
   const { data: session } = useSession();
   const [canInstall, setCanInstall] = useState(false);
   const [pushOn, setPushOn] = useState(false);
   const [staff, setStaff] = useState<{ permissions: string[]; roleLabel: string } | null>(null);
+  const { paused: festivePaused, toggle: toggleFestive } = useFestivePaused();
 
-  // Роль визначає сервер: у панель пускаємо лише тих, хто там щось бачить
   const canOpenAdmin = !!staff?.permissions?.some((p) =>
     ['bookings.view.all', 'clients.view', 'payroll.view.all', 'inventory.view'].includes(p)
   );
@@ -81,71 +82,107 @@ export function Header() {
   };
 
   return (
-    <header className="header container" style={{ flexDirection: "column", gap: "16px", alignItems: "flex-start" }}>
-      <div style={{ display: "flex", justifyContent: "space-between", width: "100%", alignItems: "center" }}>
-        <Link href="/" className="logo" style={{ textDecoration: "none" }}>
-          Eleven
-        </Link>
+    <div className="site-header-wrap">
+      <header className="site-header container">
+        <div className="site-header-top">
+          <Link href="/" className="logo" style={{ textDecoration: "none", display: "inline-flex", alignItems: "center", gap: 10 }}>
+            <span>Eleven</span>
+            {festiveEnabled && (
+              <span className="logo-winter-mark" aria-hidden="true">
+                <IconSnowflake size={14} />
+              </span>
+            )}
+          </Link>
 
-        <div style={{ display: "flex", gap: "10px", alignItems: "center" }}>
-          {canInstall && (
-            <button
-              className="icon-button accent"
-              onClick={() => (window as any).promptPWAInstall?.()}
-              title="Встановити застосунок"
-            >
-              <IconDownload size={13} />
-              <span className="hide-on-mobile">Застосунок</span>
-            </button>
-          )}
+          <nav className="nav-links site-nav-desktop" aria-label="Основна навігація">
+            <Link href="/price" className="nav-link">Прайс</Link>
+            <Link href="/gallery" className="nav-link">Галерея</Link>
+            <Link href="/team" className="nav-link">Команда</Link>
+            {session ? (
+              <Link href="/profile" className="nav-link">Профіль</Link>
+            ) : (
+              <button
+                type="button"
+                onClick={() => signIn("google")}
+                className="nav-link"
+                style={{ background: "none", border: "none", cursor: "pointer", fontFamily: "inherit" }}
+              >
+                Увійти
+              </button>
+            )}
+            {isStaff && !canOpenAdmin && (
+              <Link href="/staff" className="nav-link nav-link-accent">Мій кабінет</Link>
+            )}
+            {canOpenAdmin && (
+              <Link href="/admin" className="nav-link nav-link-accent">Панель</Link>
+            )}
+          </nav>
 
-          {session && (
-            <button
-              className={`icon-button ${pushOn ? "accent" : ""}`}
-              onClick={enablePush}
-              title={pushOn ? "Сповіщення увімкнено" : "Увімкнути сповіщення про візити"}
-            >
-              <IconBell size={14} />
-              <span className="hide-on-mobile">{pushOn ? "Сповіщення увімкнено" : "Сповіщення"}</span>
-            </button>
-          )}
+          <div className="site-header-tools">
+            {festiveEnabled && (
+              <button
+                type="button"
+                className={`icon-button ${!festivePaused ? "accent" : ""}`}
+                onClick={toggleFestive}
+                aria-label={festivePaused ? "Увімкнути сніг та гірлянду" : "Зупинити сніг та гірлянду"}
+                title={festivePaused ? "Увімкнути сніг та гірлянду" : "Зупинити сніг та гірлянду"}
+              >
+                <IconSnowflake size={13} />
+                <span className="hide-on-mobile">{festivePaused ? "Сніг вимк." : "Зима"}</span>
+              </button>
+            )}
+
+            {canInstall && (
+              <button
+                type="button"
+                className="icon-button accent"
+                onClick={() => (window as any).promptPWAInstall?.()}
+                title="Встановити застосунок"
+              >
+                <IconDownload size={13} />
+                <span className="hide-on-mobile">Застосунок</span>
+              </button>
+            )}
+
+            {session && (
+              <button
+                type="button"
+                className={`icon-button ${pushOn ? "accent" : ""}`}
+                onClick={enablePush}
+                title={pushOn ? "Сповіщення увімкнено" : "Увімкнути сповіщення про візити"}
+              >
+                <IconBell size={14} />
+                <span className="hide-on-mobile">{pushOn ? "Сповіщення" : "Сповіщення"}</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      <nav className="nav-links" style={{ width: "100%", overflowX: "auto", paddingBottom: "8px" }}>
-        <Link href="/price" className="nav-link">
-          Прайс
-        </Link>
-        <Link href="/gallery" className="nav-link">
-          Галерея
-        </Link>
-        <Link href="/team" className="nav-link">
-          Команда
-        </Link>
-        {session ? (
-          <Link href="/profile" className="nav-link">
-            Профіль
-          </Link>
-        ) : (
-          <button
-            onClick={() => signIn("google")}
-            className="nav-link"
-            style={{ background: "none", border: "none", cursor: "pointer", fontFamily: "inherit" }}
-          >
-            Увійти
-          </button>
-        )}
-        {isStaff && !canOpenAdmin && (
-          <Link href="/staff" className="nav-link" style={{ color: "var(--accent)" }}>
-            Мій кабінет
-          </Link>
-        )}
-        {canOpenAdmin && (
-          <Link href="/admin" className="nav-link" style={{ color: "var(--accent)" }}>
-            Панель
-          </Link>
-        )}
-      </nav>
-    </header>
+        <nav className="nav-links site-nav-mobile" aria-label="Мобільна навігація">
+          <Link href="/price" className="nav-link">Прайс</Link>
+          <Link href="/gallery" className="nav-link">Галерея</Link>
+          <Link href="/team" className="nav-link">Команда</Link>
+          {session ? (
+            <Link href="/profile" className="nav-link">Профіль</Link>
+          ) : (
+            <button
+              type="button"
+              onClick={() => signIn("google")}
+              className="nav-link"
+              style={{ background: "none", border: "none", cursor: "pointer", fontFamily: "inherit" }}
+            >
+              Увійти
+            </button>
+          )}
+          {isStaff && !canOpenAdmin && (
+            <Link href="/staff" className="nav-link nav-link-accent">Мій кабінет</Link>
+          )}
+          {canOpenAdmin && (
+            <Link href="/admin" className="nav-link nav-link-accent">Панель</Link>
+          )}
+        </nav>
+      </header>
+      <FestiveGarland enabled={festiveEnabled} />
+    </div>
   );
 }

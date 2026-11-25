@@ -671,7 +671,7 @@ input[type='radio'] {
 
 @media (prefers-reduced-motion: reduce) {
   .animated-wave { animation: none; }
-  * { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  .hero-eyebrow, .hero h1, .hero-description, .hero-cta, .page-hero h1, .page-hero p, .fade-in-section, .stagger-children > * { animation: none; opacity: 1; transform: none; }
 }
 
 /* ═══════════════════════════════════════════

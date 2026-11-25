@@ -1,8 +1,8 @@
 import pool from './db';
+import { normalizePhoneDigits, normalizeUsername } from './slots';
 
 /**
- * Тонкий клієнт Telegram Bot API + доставка повідомлень клієнтам/адмінам.
- * Текст усюди без емодзі, оформлення — через HTML (<b>, <i>).
+ * Клієнт Telegram Bot API + доставка сповіщень клієнтам, майстрам і адмінам.
  */
 
 const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '8793085516:AAHiSTydfIeGFpfUe5TrHVC8lQL6UpD1L6w';
@@ -12,6 +12,11 @@ export interface InlineButton {
   text: string;
   callback_data?: string;
   url?: string;
+}
+
+export interface ReplyKeyboardButton {
+  text: string;
+  request_contact?: boolean;
 }
 
 export function escapeHtml(text: string): string {
@@ -47,16 +52,28 @@ export function sendMessage(chatId: string, text: string, keyboard?: InlineButto
   });
 }
 
-export function sendContactKeyboard(chatId: string, text: string) {
+export function sendReplyKeyboard(
+  chatId: string,
+  text: string,
+  keyboard: ReplyKeyboardButton[][],
+  options?: { oneTime?: boolean }
+) {
   return call('sendMessage', {
     chat_id: chatId,
     text,
     parse_mode: 'HTML',
+    disable_web_page_preview: true,
     reply_markup: {
-      keyboard: [[{ text: 'Надіслати номер телефону', request_contact: true }]],
+      keyboard,
       resize_keyboard: true,
-      one_time_keyboard: true,
+      one_time_keyboard: !!options?.oneTime,
     },
+  });
+}
+
+export function sendContactKeyboard(chatId: string, text: string) {
+  return sendReplyKeyboard(chatId, text, [[{ text: '📱 Надіслати номер телефону', request_contact: true }]], {
+    oneTime: true,
   });
 }
 
@@ -73,8 +90,12 @@ export function sendLocation(chatId: string, latitude: number, longitude: number
   return call('sendLocation', { chat_id: chatId, latitude, longitude });
 }
 
-export function answerCallback(callbackQueryId: string, text?: string) {
-  return call('answerCallbackQuery', { callback_query_id: callbackQueryId, text: text || '' });
+export function answerCallback(callbackQueryId: string, text?: string, showAlert = false) {
+  return call('answerCallbackQuery', {
+    callback_query_id: callbackQueryId,
+    text: text || '',
+    show_alert: showAlert,
+  });
 }
 
 export function editMessageText(chatId: string, messageId: number, text: string, keyboard?: InlineButton[][]) {
@@ -83,6 +104,7 @@ export function editMessageText(chatId: string, messageId: number, text: string,
     message_id: messageId,
     text,
     parse_mode: 'HTML',
+    disable_web_page_preview: true,
     ...(keyboard ? { reply_markup: { inline_keyboard: keyboard } } : {}),
   });
 }
@@ -90,7 +112,7 @@ export function editMessageText(chatId: string, messageId: number, text: string,
 /** Telegram-чат клієнта за його поштою (прив'язка робиться під час верифікації). */
 export async function chatIdForEmail(email: string): Promise<string | null> {
   if (!email) return null;
-  const { rows } = await pool.query(`SELECT telegramId FROM telegram_links WHERE email = $1`, [email]);
+  const { rows } = await pool.query(`SELECT telegramId FROM telegram_links WHERE lower(email) = lower($1)`, [email]);
   return rows[0]?.telegramid || null;
 }
 
@@ -101,38 +123,112 @@ export async function notifyClient(email: string, text: string, keyboard?: Inlin
   return true;
 }
 
-/** Розсилка адміністраторам та майстрам, у яких заповнено telegram_id. */
-export async function notifyStaff(text: string, barberId?: string | null) {
+/**
+ * Шукає вже відомий chat_id у telegram_links за номером телефону або @username.
+ * Якщо майстер раніше відкривав бота — прив'язка відбувається миттєво.
+ */
+export async function resolveTelegramChatId(params: {
+  telegramId?: string | null;
+  phone?: string | null;
+  username?: string | null;
+  barberId?: string | number | null;
+}): Promise<string | null> {
+  const rawId = String(params.telegramId || '').trim();
+  if (/^\d{5,}$/.test(rawId)) return rawId;
+
+  const digits = normalizePhoneDigits(params.phone);
+  if (digits.length >= 9) {
+    const tail = digits.slice(-9);
+    const { rows } = await pool.query(
+      `SELECT telegramId FROM telegram_links
+       WHERE regexp_replace(COALESCE(phone, ''), '\\D', '', 'g') LIKE $1
+       ORDER BY linkedAt DESC LIMIT 1`,
+      [`%${tail}`]
+    );
+    if (rows[0]?.telegramid) return String(rows[0].telegramid);
+  }
+
+  const uname = normalizeUsername(params.username);
+  if (uname) {
+    const { rows } = await pool.query(
+      `SELECT telegramId FROM telegram_links WHERE lower(COALESCE(username, '')) = $1 LIMIT 1`,
+      [uname]
+    );
+    if (rows[0]?.telegramid) return String(rows[0].telegramid);
+  }
+
+  if (params.barberId) {
+    const { rows } = await pool.query(
+      `SELECT tl.telegramId
+       FROM staff st
+       JOIN telegram_links tl ON lower(tl.email) = lower(st.email)
+       WHERE st.barber_id = $1 AND st.active = true
+       LIMIT 1`,
+      [String(params.barberId)]
+    );
+    if (rows[0]?.telegramid) return String(rows[0].telegramid);
+  }
+
+  return null;
+}
+
+/**
+ * Розсилка адміністраторам та конкретному майстру (за telegram_id або прив'язаним номером).
+ * Підтримує інлайн-кнопки прямо в сповіщенні й виключає дублі, якщо майстер одночасно є адміном.
+ */
+export async function notifyStaff(
+  text: string,
+  barberId?: string | null,
+  keyboard?: InlineButton[][],
+  options?: { excludeChatId?: string | null }
+) {
   const targets = new Set<string>();
 
-  // Читаємо env напряму, щоб не тягнути next-auth у фонові розсилки
   const adminEmails = (process.env.ADMIN_EMAILS || 'vp4886408@gmail.com,eleven.barberwork@gmail.com')
     .split(',')
-    .map((e) => e.trim())
+    .map((e) => e.trim().toLowerCase())
     .filter(Boolean);
 
   const { rows: admins } = await pool.query(
-    `SELECT telegramId FROM telegram_links WHERE email = ANY($1::text[])`,
+    `SELECT telegramId FROM telegram_links WHERE lower(email) = ANY($1::text[])`,
     [adminEmails]
   );
   admins.forEach((r) => r.telegramid && targets.add(String(r.telegramid)));
 
   if (barberId) {
     const { rows } = await pool.query(
-      `SELECT telegram_id FROM barbers WHERE id::text = $1 AND telegram_id IS NOT NULL AND telegram_id <> ''`,
+      `SELECT id, telegram_id, telegram_phone, telegram_username FROM barbers WHERE id::text = $1`,
       [String(barberId)]
     );
-    rows.forEach((r) => targets.add(String(r.telegram_id)));
+    const barber = rows[0];
+    if (barber) {
+      let chatId = barber.telegram_id ? String(barber.telegram_id).trim() : null;
+      if (!chatId || !/^\d{5,}$/.test(chatId)) {
+        chatId = await resolveTelegramChatId({
+          phone: barber.telegram_phone,
+          username: barber.telegram_username,
+          barberId: barber.id,
+        });
+        if (chatId) {
+          await pool
+            .query(`UPDATE barbers SET telegram_id = $1 WHERE id = $2`, [chatId, barber.id])
+            .catch(() => {});
+        }
+      }
+      if (chatId) targets.add(chatId);
+    }
   }
 
-  await Promise.all([...targets].map((chatId) => sendMessage(chatId, text)));
+  if (options?.excludeChatId) {
+    targets.delete(String(options.excludeChatId));
+  }
+
+  await Promise.all([...targets].map((chatId) => sendMessage(chatId, text, keyboard)));
   return targets.size;
 }
 
 /** Одноразова відправка: другий виклик з тим самим (bookingId, kind) нічого не робить. */
 export async function sendOnce(bookingId: number | null, kind: string, send: () => Promise<unknown>) {
-  // Без явної цілі: спрацьовує і на (booking_id, kind), і на індекс для
-  // глобальних розсилок, де booking_id порожній
   const { rowCount } = await pool.query(
     `INSERT INTO notification_log (booking_id, kind) VALUES ($1, $2)
      ON CONFLICT DO NOTHING`,

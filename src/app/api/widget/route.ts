@@ -4,6 +4,8 @@ import { ensureSchema } from '@/lib/schema';
 import { upsertClient } from '@/lib/crm';
 import { salonNow } from '@/lib/clock';
 import { branchOfBarber } from '@/lib/branches';
+import { getBarberDayState, normalizeSlotTime } from '@/lib/slots';
+import { notifyNewBooking } from '@/lib/notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -126,20 +128,19 @@ export async function POST(req: NextRequest) {
     }
 
     const dur = Number(duration) || 60;
-    const [h, m] = String(timeSlot).split(':').map(Number);
+    const normSlot = normalizeSlotTime(timeSlot);
+    const [h, m] = normSlot.split(':').map(Number);
     const endMinutes = h * 60 + m + dur;
     const endTime = `${String(Math.floor(endMinutes / 60)).padStart(2, '0')}:${String(endMinutes % 60).padStart(2, '0')}`;
 
-    // Перевірка перетину з чужими записами того самого майстра
-    const { rows: clash } = await pool.query(
-      `SELECT id FROM bookings
-       WHERE barberId = $1 AND date = $2 AND status = 'active'
-         AND timeSlot < $3 AND COALESCE(endTime, timeSlot) > $4
-       LIMIT 1`,
-      [String(barberId), date, endTime, timeSlot]
-    );
-    if (clash.length) {
-      return NextResponse.json({ error: 'Цей час щойно зайняли. Оберіть інший.' }, { status: 409 });
+    // Єдина перевірка доступності (вихідні, табель, точково закриті години та чужі записи)
+    const dayState = await getBarberDayState(String(barberId), date, dur, { hidePastToday: true });
+    if (!dayState.working) {
+      return NextResponse.json({ error: 'Цього дня майстер не працює. Оберіть іншу дату.' }, { status: 409 });
+    }
+    const slotCell = dayState.availableSlots.find((s) => s.time === normSlot);
+    if (!slotCell || !slotCell.available) {
+      return NextResponse.json({ error: 'Цей час вже зайняли або закрили. Оберіть інший.' }, { status: 409 });
     }
 
     const { rows: created } = await pool.query(
@@ -151,7 +152,7 @@ export async function POST(req: NextRequest) {
       [
         String(barberId),
         date,
-        timeSlot,
+        normSlot,
         name.trim(),
         email,
         ip,
@@ -166,6 +167,7 @@ export async function POST(req: NextRequest) {
     );
 
     await upsertClient(email, name.trim(), normalized).catch((e) => console.error('CRM upsert failed:', e));
+    notifyNewBooking(created[0].id).catch((e) => console.error('TG widget notify failed:', e));
 
     return NextResponse.json({
       success: true,
