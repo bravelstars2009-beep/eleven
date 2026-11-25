@@ -13,37 +13,64 @@ interface BulbSpec {
   size: number;
 }
 
-/** Розраховує елегантну дугу гірлянди з 21 теплим золотисто-перлинним вогником. */
+/** 6 плавних провисань гірлянди по 320px на ширину 1920px — ідеально від краю до краю без обрізань. */
+const SWAG_COUNT = 6;
+const SWAG_WIDTH = 320;
+const GARLAND_WIDTH = SWAG_COUNT * SWAG_WIDTH; // 1920
+const PEAK_Y = 8;
+const CTRL_Y = 80; // Фактичний прогин у нижній точці t=0.5: PEAK_Y + 0.5*(CTRL_Y - PEAK_Y) = 44
+
 const GARLAND_BULBS: BulbSpec[] = (() => {
   const palette = [
-    { color: '#FFF6D8', glow: 'rgba(255, 240, 190, 0.72)' },
-    { color: '#F5CE6B', glow: 'rgba(245, 206, 107, 0.75)' },
-    { color: '#FFB86B', glow: 'rgba(255, 184, 107, 0.70)' },
-    { color: '#FCE5B6', glow: 'rgba(252, 229, 182, 0.68)' },
-    { color: '#E8B659', glow: 'rgba(232, 182, 89, 0.72)' },
+    { color: '#FFF7DF', glow: 'rgba(255, 240, 190, 0.78)' },
+    { color: '#F5CE6B', glow: 'rgba(245, 206, 107, 0.78)' },
+    { color: '#FFB86B', glow: 'rgba(255, 184, 107, 0.74)' },
+    { color: '#FCE5B6', glow: 'rgba(252, 229, 182, 0.72)' },
+    { color: '#E8B659', glow: 'rgba(232, 182, 89, 0.76)' },
   ];
 
-  // 4 м'які провисання на ширину 1440px (кожне 360px)
+  // По 5 лампочок на кожну дугу (рівномірно по t = 0.14, 0.32, 0.50, 0.68, 0.86)
+  const ts = [0.14, 0.32, 0.5, 0.68, 0.86];
   const list: BulbSpec[] = [];
-  const count = 21;
-  for (let i = 0; i < count; i++) {
-    const x = 36 + (i * (1440 - 72)) / (count - 1);
-    const localT = (x % 360) / 360;
-    // Квадратична дуга провисання дроту: y = 8 у піках, до 42 у нижній точці
-    const y = 8 + 4 * 34 * localT * (1 - localT);
-    const p = palette[i % palette.length];
-    list.push({
-      x: Math.round(x * 10) / 10,
-      y: Math.round(y * 10) / 10,
-      color: p.color,
-      glow: p.glow,
-      delay: ((i * 0.43) % 4.2),
-      dur: 3.6 + ((i * 0.71) % 2.6),
-      size: i % 3 === 0 ? 5.2 : 4.2,
-    });
+  let idx = 0;
+
+  for (let s = 0; s < SWAG_COUNT; s++) {
+    const startX = s * SWAG_WIDTH;
+    for (const t of ts) {
+      const x = startX + t * SWAG_WIDTH;
+      // Точна формула квадратичної кривої Безьє B(t) для Q(startX+160, CTRL_Y)
+      const y = PEAK_Y + 2 * t * (1 - t) * (CTRL_Y - PEAK_Y);
+      const p = palette[idx % palette.length];
+      list.push({
+        x: Math.round(x * 10) / 10,
+        y: Math.round(y * 10) / 10,
+        color: p.color,
+        glow: p.glow,
+        delay: (idx * 0.37) % 4.2,
+        dur: 3.6 + ((idx * 0.67) % 2.5),
+        size: t === 0.5 ? 5.0 : 4.2,
+      });
+      idx += 1;
+    }
   }
   return list;
 })();
+
+const GARLAND_PATH_MAIN = Array.from({ length: SWAG_COUNT }, (_, s) => {
+  const x0 = s * SWAG_WIDTH;
+  const xc = x0 + SWAG_WIDTH / 2;
+  const x1 = x0 + SWAG_WIDTH;
+  return `${s === 0 ? `M${x0},${PEAK_Y}` : ''} Q${xc},${CTRL_Y} ${x1},${PEAK_Y}`;
+}).join(' ');
+
+const GARLAND_PATH_SHADOW = Array.from({ length: SWAG_COUNT }, (_, s) => {
+  const x0 = s * SWAG_WIDTH;
+  const xc = x0 + SWAG_WIDTH / 2;
+  const x1 = x0 + SWAG_WIDTH;
+  return `${s === 0 ? `M${x0},${PEAK_Y + 2}` : ''} Q${xc},${CTRL_Y + 2} ${x1},${PEAK_Y + 2}`;
+}).join(' ');
+
+const GARLAND_PEAKS = Array.from({ length: SWAG_COUNT - 1 }, (_, i) => (i + 1) * SWAG_WIDTH);
 
 export function useFestivePaused() {
   const [paused, setPaused] = useState(false);
@@ -233,32 +260,24 @@ export function FestiveGarland({ enabled = true }: { enabled?: boolean }) {
     <div className={`festive-garland ${paused ? 'is-paused' : ''}`} aria-hidden="true">
       <svg
         className="festive-garland-svg"
-        viewBox="0 0 1440 76"
+        viewBox={`0 0 ${GARLAND_WIDTH} 112`}
         preserveAspectRatio="xMidYMin slice"
         fill="none"
       >
         <defs>
           <radialGradient id="bulbHaloWarm" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#FFE6A3" stopOpacity="0.85" />
-            <stop offset="45%" stopColor="#E6B954" stopOpacity="0.28" />
+            <stop offset="0%" stopColor="#FFE8A8" stopOpacity="0.88" />
+            <stop offset="40%" stopColor="#E6B954" stopOpacity="0.30" />
             <stop offset="100%" stopColor="#E6B954" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        <path
-          d="M0,4 Q180,68 360,4 Q540,68 720,4 Q900,68 1080,4 Q1260,68 1440,4"
-          stroke="rgba(218, 182, 102, 0.36)"
-          strokeWidth="1.4"
-        />
-        <path
-          d="M0,6 Q180,70 360,6 Q540,70 720,6 Q900,70 1080,6 Q1260,70 1440,6"
-          stroke="rgba(18, 15, 11, 0.65)"
-          strokeWidth="0.9"
-        />
+        <path d={GARLAND_PATH_MAIN} stroke="rgba(222, 188, 108, 0.42)" strokeWidth="1.5" />
+        <path d={GARLAND_PATH_SHADOW} stroke="rgba(16, 13, 9, 0.65)" strokeWidth="1" />
 
-        {[360, 720, 1080].map((px) => (
-          <g key={px} transform={`translate(${px}, 6)`} opacity="0.78">
-            <path d="M0,-5.5 L1.4,-1.4 L5.5,0 L1.4,1.4 L0,5.5 L-1.4,1.4 L-5.5,0 L-1.4,-1.4 Z" fill="#F5D57E" />
+        {GARLAND_PEAKS.map((px) => (
+          <g key={px} transform={`translate(${px}, ${PEAK_Y})`} opacity="0.82">
+            <path d="M0,-6 L1.5,-1.5 L6,0 L1.5,1.5 L0,6 L-1.5,1.5 L-6,0 L-1.5,-1.5 Z" fill="#F5D57E" />
           </g>
         ))}
 
@@ -271,10 +290,14 @@ export function FestiveGarland({ enabled = true }: { enabled?: boolean }) {
               ['--twinkle-dur' as any]: `${b.dur}s`,
             }}
           >
-            <circle cx={b.x} cy={b.y + 6} r={b.size * 4.4} fill="url(#bulbHaloWarm)" className="garland-halo" />
-            <rect x={b.x - 2} y={b.y - 4} width="4" height="5" rx="1" fill="#8C6F32" />
-            <ellipse cx={b.x} cy={b.y + 5.5} rx={b.size * 0.85} ry={b.size * 1.15} fill={b.color} />
-            <circle cx={b.x} cy={b.y + 5} r={b.size * 0.35} fill="#FFFFFF" opacity="0.9" />
+            {/* М'яке радіальне сяйво — 100% всередині viewBox, без обрізань */}
+            <circle cx={b.x} cy={b.y + 11} r={b.size * 4.5} fill="url(#bulbHaloWarm)" className="garland-halo" />
+            {/* Короткий підвіс і латунний цоколь */}
+            <line x1={b.x} y1={b.y} x2={b.x} y2={b.y + 3} stroke="#A88844" strokeWidth="1.2" />
+            <rect x={b.x - 2.1} y={b.y + 2.5} width="4.2" height="4.4" rx="1" fill="#8C6F32" />
+            {/* Тепла скляна лампочка */}
+            <ellipse cx={b.x} cy={b.y + 11.5} rx={b.size * 0.88} ry={b.size * 1.2} fill={b.color} />
+            <circle cx={b.x} cy={b.y + 10.5} r={b.size * 0.36} fill="#FFFFFF" opacity="0.92" />
           </g>
         ))}
       </svg>

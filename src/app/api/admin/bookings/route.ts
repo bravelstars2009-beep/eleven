@@ -279,7 +279,38 @@ export async function DELETE(req: NextRequest) {
 
   try {
     await ensureSchema();
-    const id = new URL(req.url).searchParams.get('id');
+    const sp = new URL(req.url).searchParams;
+    const mode = sp.get('mode');
+
+    // Масове очищення всіх скасованих записів
+    if (mode === 'cancelled') {
+      const barberId = sp.get('barberId');
+      const branchId = resolveBranch(sp.get('branchId'), admin.branchId);
+      const conditions = [`status = 'cancelled'`];
+      const params: any[] = [];
+
+      if (barberId && barberId !== 'all') {
+        params.push(barberId);
+        conditions.push(`barberId = $${params.length}`);
+      }
+      if (branchId) {
+        params.push(branchId);
+        conditions.push(`branch_id = $${params.length}`);
+      }
+
+      const where = conditions.join(' AND ');
+      const { rows } = await pool.query(`SELECT id FROM bookings WHERE ${where}`, params);
+      const ids = rows.map((r) => Number(r.id));
+
+      if (ids.length > 0) {
+        await pool.query(`DELETE FROM notification_log WHERE booking_id = ANY($1::int[])`, [ids]);
+        await pool.query(`DELETE FROM bookings WHERE id = ANY($1::int[])`, [ids]);
+      }
+
+      return NextResponse.json({ success: true, deleted: ids.length });
+    }
+
+    const id = sp.get('id');
     if (!id) return NextResponse.json({ error: 'Missing ID' }, { status: 400 });
 
     // Повертаємо матеріали і знімаємо оплату, щоб видалення не «з'їдало» склад і касу

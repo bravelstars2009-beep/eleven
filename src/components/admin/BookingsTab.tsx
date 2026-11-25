@@ -28,6 +28,7 @@ export function BookingsTab({
   const [barberFilter, setBarberFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
   const [closing, setClosing] = useState<any | null>(null);
+  const [clearingCancelled, setClearingCancelled] = useState(false);
 
   const barberName = (id: any) => {
     const b = barbers.find((x) => String(x.id) === String(id));
@@ -62,6 +63,30 @@ export function BookingsTab({
     if (!confirm('Видалити запис назавжди? Він зникне з історії клієнта та зі статистики.')) return;
     await fetch(`/api/admin/bookings?id=${id}`, { method: 'DELETE' });
     onRefresh();
+  };
+
+  const cancelledCount = bookings.filter((b) => {
+    if (b.status !== 'cancelled') return false;
+    const bId = String(b.barberid ?? b.barberId ?? '');
+    if (barberFilter !== 'all' && bId !== barberFilter) return false;
+    return true;
+  }).length;
+
+  const clearCancelled = async () => {
+    if (!cancelledCount) return;
+    const scope = barberFilter !== 'all' ? ` для майстра ${barberName(barberFilter)}` : '';
+    if (!confirm(`Видалити всі скасовані записи${scope} (${cancelledCount} шт.) назавжди? Активні та виконані записи не зміняться.`)) {
+      return;
+    }
+    setClearingCancelled(true);
+    try {
+      const qs = new URLSearchParams({ mode: 'cancelled' });
+      if (barberFilter !== 'all') qs.set('barberId', barberFilter);
+      await fetch(`/api/admin/bookings?${qs.toString()}`, { method: 'DELETE' });
+      onRefresh();
+    } finally {
+      setClearingCancelled(false);
+    }
   };
 
   return (
@@ -111,6 +136,19 @@ export function BookingsTab({
             <IconRefresh size={14} /> Оновити
           </span>
         </button>
+        {cancelledCount > 0 && (
+          <button
+            className="mini-btn danger"
+            onClick={clearCancelled}
+            disabled={clearingCancelled}
+            title="Видалити всі скасовані записи одним кліком"
+          >
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <IconTrash size={13} />
+              {clearingCancelled ? 'Очищення…' : `Очистити скасовані (${cancelledCount})`}
+            </span>
+          </button>
+        )}
       </div>
 
       {filtered.length === 0 ? (

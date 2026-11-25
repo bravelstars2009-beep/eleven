@@ -114,28 +114,30 @@ export default function Home() {
 
   // Завантажуємо послуги та календар робочих днів обраного майстра
   useEffect(() => {
-    fetch("/api/services?barberId=" + (selectedBarber || "all"))
+    if (!selectedBarber) {
+      setServices([]);
+      setSelectedService(null);
+      setCalendarDays({});
+      return;
+    }
+
+    fetch("/api/services?barberId=" + selectedBarber)
       .then((r) => r.json())
       .then((data) => {
         const list = data.services || [];
         setServices(list);
-        // При перемиканні майстра завжди оновлюємо обрану послугу на відповідну новому майстру
         setSelectedService(list.length > 0 ? list[0] : null);
       })
       .catch(() => {});
 
-    if (selectedBarber) {
-      fetch("/api/bookings?action=calendar_days&barberId=" + selectedBarber)
-        .then((r) => r.json())
-        .then((data) => {
-          const map: Record<string, DayAvailability> = {};
-          for (const d of data.days || []) map[d.date] = d;
-          setCalendarDays(map);
-        })
-        .catch(() => setCalendarDays({}));
-    } else {
-      setCalendarDays({});
-    }
+    fetch("/api/bookings?action=calendar_days&barberId=" + selectedBarber)
+      .then((r) => r.json())
+      .then((data) => {
+        const map: Record<string, DayAvailability> = {};
+        for (const d of data.days || []) map[d.date] = d;
+        setCalendarDays(map);
+      })
+      .catch(() => setCalendarDays({}));
   }, [selectedBarber]);
 
   const fetchUserBookings = async () => {
