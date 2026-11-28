@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 const PAUSE_KEY = 'eleven-festive-paused';
 
@@ -18,7 +18,7 @@ const SWAG_COUNT = 6;
 const SWAG_WIDTH = 320;
 const GARLAND_WIDTH = SWAG_COUNT * SWAG_WIDTH; // 1920
 const PEAK_Y = 8;
-const CTRL_Y = 80; // Фактичний прогин у нижній точці t=0.5: PEAK_Y + 0.5*(CTRL_Y - PEAK_Y) = 44
+const CTRL_Y = 80; // Фактичний прогин у нижній точці t=0.5: 44px
 
 const GARLAND_BULBS: BulbSpec[] = (() => {
   const palette = [
@@ -29,7 +29,6 @@ const GARLAND_BULBS: BulbSpec[] = (() => {
     { color: '#E8B659', glow: 'rgba(232, 182, 89, 0.76)' },
   ];
 
-  // По 5 лампочок на кожну дугу (рівномірно по t = 0.14, 0.32, 0.50, 0.68, 0.86)
   const ts = [0.14, 0.32, 0.5, 0.68, 0.86];
   const list: BulbSpec[] = [];
   let idx = 0;
@@ -38,7 +37,6 @@ const GARLAND_BULBS: BulbSpec[] = (() => {
     const startX = s * SWAG_WIDTH;
     for (const t of ts) {
       const x = startX + t * SWAG_WIDTH;
-      // Точна формула квадратичної кривої Безьє B(t) для Q(startX+160, CTRL_Y)
       const y = PEAK_Y + 2 * t * (1 - t) * (CTRL_Y - PEAK_Y);
       const p = palette[idx % palette.length];
       list.push({
@@ -72,6 +70,59 @@ const GARLAND_PATH_SHADOW = Array.from({ length: SWAG_COUNT }, (_, s) => {
 
 const GARLAND_PEAKS = Array.from({ length: SWAG_COUNT - 1 }, (_, i) => (i + 1) * SWAG_WIDTH);
 
+interface SnowParticle {
+  id: number;
+  left: number;
+  size: number;
+  kind: 'dot' | 'crystal' | 'gold';
+  fallDur: number;
+  fallDelay: number;
+  swayDur: number;
+  swayX: number;
+  opacity: number;
+  mobileVisible: boolean;
+}
+
+/** Детермінований генератор сніжинок (0 розбіжностей SSR/CSR, плавний GPU-композитинг на iOS Safari). */
+const SNOW_PARTICLES: SnowParticle[] = Array.from({ length: 44 }, (_, i) => {
+  const h1 = ((i * 73 + 19) % 100) / 100;
+  const h2 = ((i * 41 + 31) % 100) / 100;
+  const h3 = ((i * 29 + 13) % 100) / 100;
+
+  const kind: SnowParticle['kind'] = i % 5 === 0 ? 'crystal' : i % 7 === 0 ? 'gold' : 'dot';
+  const size =
+    kind === 'crystal'
+      ? Math.round(9 + h2 * 7)
+      : kind === 'gold'
+      ? Math.round(4 + h2 * 5)
+      : Math.round(2.5 + h2 * 3.5);
+
+  const fallDur = Math.round((kind === 'crystal' ? 11 + h3 * 9 : 8.5 + h3 * 10) * 10) / 10;
+  // Від'ємна затримка — сніжинки вже рівномірно розподілені по екрану з першої мілісекунди
+  const fallDelay = -Math.round(h1 * fallDur * 10) / 10;
+  const swayDur = Math.round((3.4 + h2 * 3.2) * 10) / 10;
+  const swayX = Math.round((i % 2 === 0 ? 1 : -1) * (14 + h3 * 22));
+  const opacity =
+    kind === 'crystal'
+      ? Math.round((0.42 + h2 * 0.34) * 100) / 100
+      : kind === 'gold'
+      ? Math.round((0.36 + h2 * 0.30) * 100) / 100
+      : Math.round((0.38 + h2 * 0.44) * 100) / 100;
+
+  return {
+    id: i,
+    left: Math.round(((i * 2.27 + h1 * 4.5) % 98 + 1) * 10) / 10,
+    size,
+    kind,
+    fallDur,
+    fallDelay,
+    swayDur,
+    swayX,
+    opacity,
+    mobileVisible: i < 28,
+  };
+});
+
 export function useFestivePaused() {
   const [paused, setPaused] = useState(false);
 
@@ -103,149 +154,48 @@ export function useFestivePaused() {
 }
 
 /**
- * Новорічна атмосфера Eleven Barbershop:
- * 1) Делікатна тепла золотиста гірлянда вздовж верхнього краю.
- * 2) Багатошаровий м'який снігопад із легким боке на <canvas>.
- * Повністю поважає prefers-reduced-motion та кнопку паузи у шапці (WCAG 2.2.2).
+ * Новорічний снігопад Eleven Barbershop на чистому GPU-композитингу (CSS transform: translate3d).
+ * Працює стабільно на всіх iPhone / iOS Safari, Chrome iOS та десктопах —
+ * без багів <canvas> при скролі, ресайзі адресної панелі чи режимі енергозбереження.
  */
 export function FestiveEffects({ enabled = true }: { enabled?: boolean }) {
   const { paused } = useFestivePaused();
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    if (!enabled) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
-    let reduced = mq.matches;
-
-    let width = window.innerWidth;
-    let height = window.innerHeight;
-    let dpr = Math.min(window.devicePixelRatio || 1, 2);
-
-    const resize = () => {
-      width = window.innerWidth;
-      height = window.innerHeight;
-      dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(width * dpr);
-      canvas.height = Math.floor(height * dpr);
-      canvas.style.width = `${width}px`;
-      canvas.style.height = `${height}px`;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    };
-    resize();
-
-    interface Flake {
-      x: number;
-      y: number;
-      r: number;
-      vy: number;
-      vx: number;
-      phase: number;
-      sway: number;
-      alpha: number;
-      gold: boolean;
-      bokeh: boolean;
-    }
-
-    const total = width < 640 ? 44 : 82;
-    const flakes: Flake[] = Array.from({ length: total }, (_, i) => {
-      const tier = i % 10;
-      const bokeh = tier === 0;
-      const gold = tier === 1 || tier === 6;
-      const r = bokeh ? 3.8 + Math.random() * 3.2 : tier < 4 ? 0.9 + Math.random() * 1.1 : 1.7 + Math.random() * 1.6;
-      return {
-        x: Math.random() * width,
-        y: Math.random() * height,
-        r,
-        vy: bokeh ? 0.28 + Math.random() * 0.25 : 0.35 + r * 0.26,
-        vx: -0.15 + Math.random() * 0.3,
-        phase: Math.random() * Math.PI * 2,
-        sway: 0.25 + Math.random() * 0.55,
-        alpha: bokeh ? 0.16 + Math.random() * 0.16 : 0.22 + Math.random() * 0.45,
-        gold,
-        bokeh,
-      };
-    });
-
-    const drawStaticFrame = () => {
-      ctx.clearRect(0, 0, width, height);
-      for (const f of flakes) {
-        ctx.save();
-        if (f.bokeh) {
-          const grad = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, f.r * 2.2);
-          grad.addColorStop(0, f.gold ? `rgba(245, 214, 134, ${f.alpha})` : `rgba(255, 250, 240, ${f.alpha})`);
-          grad.addColorStop(1, 'rgba(255, 250, 240, 0)');
-          ctx.fillStyle = grad;
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r * 2.2, 0, Math.PI * 2);
-          ctx.fill();
-        } else {
-          ctx.fillStyle = f.gold
-            ? `rgba(243, 212, 132, ${f.alpha * 0.85})`
-            : `rgba(248, 246, 242, ${f.alpha})`;
-          ctx.beginPath();
-          ctx.arc(f.x, f.y, f.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-    };
-
-    if (paused || reduced) {
-      ctx.clearRect(0, 0, width, height);
-      return;
-    }
-
-    let rafId = 0;
-    let lastTs = performance.now();
-
-    const tick = (ts: number) => {
-      if (document.hidden || reduced) {
-        rafId = requestAnimationFrame(tick);
-        return;
-      }
-      const dt = Math.min((ts - lastTs) / 16.667, 2.4);
-      lastTs = ts;
-
-      for (const f of flakes) {
-        f.phase += 0.012 * dt;
-        f.y += f.vy * dt;
-        f.x += (f.vx + Math.sin(f.phase) * f.sway) * dt;
-
-        if (f.y > height + 14) {
-          f.y = -14;
-          f.x = Math.random() * width;
-        }
-        if (f.x > width + 14) f.x = -14;
-        if (f.x < -14) f.x = width + 14;
-      }
-
-      drawStaticFrame();
-      rafId = requestAnimationFrame(tick);
-    };
-
-    const onMq = (e: MediaQueryListEvent) => {
-      reduced = e.matches;
-      if (reduced) ctx.clearRect(0, 0, width, height);
-    };
-    mq.addEventListener?.('change', onMq);
-    window.addEventListener('resize', resize);
-    rafId = requestAnimationFrame(tick);
-
-    return () => {
-      cancelAnimationFrame(rafId);
-      window.removeEventListener('resize', resize);
-      mq.removeEventListener?.('change', onMq);
-    };
-  }, [enabled, paused]);
 
   if (!enabled) return null;
 
-  return <canvas ref={canvasRef} className="festive-snow-canvas" aria-hidden="true" />;
+  return (
+    <div className={`festive-snow-layer ${paused ? 'is-paused' : ''}`} aria-hidden="true">
+      {SNOW_PARTICLES.map((p) => (
+        <span
+          key={p.id}
+          className={`snow-drop ${p.mobileVisible ? '' : 'snow-desktop-only'}`}
+          style={{
+            left: `${p.left}%`,
+            ['--fall-dur' as any]: `${p.fallDur}s`,
+            ['--fall-delay' as any]: `${p.fallDelay}s`,
+          }}
+        >
+          <span
+            className={`snow-flake snow-${p.kind}`}
+            style={{
+              width: `${p.size}px`,
+              height: `${p.size}px`,
+              opacity: p.opacity,
+              ['--sway-dur' as any]: `${p.swayDur}s`,
+              ['--sway-x' as any]: `${p.swayX}px`,
+            }}
+          >
+            {p.kind === 'crystal' && (
+              <svg viewBox="0 0 24 24" width={p.size} height={p.size} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+                <path d="M12 2v20M2 12h20M4.9 4.9l14.2 14.2M19.1 4.9 4.9 19.1" />
+                <path d="m10 4.5 2 2 2-2M10 19.5l2-2 2 2M4.5 10l2 2-2 2M19.5 10l-2 2 2 2" />
+              </svg>
+            )}
+          </span>
+        </span>
+      ))}
+    </div>
+  );
 }
 
 /**

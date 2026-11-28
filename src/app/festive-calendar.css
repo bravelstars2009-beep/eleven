@@ -132,13 +132,107 @@ dialog.native-dialog[open] {
   100% { opacity: 0.52; }
 }
 
-.festive-snow-canvas {
+.festive-snow-layer {
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
-  height: 100%;
+  height: 100vh;
+  height: 100lvh;
   pointer-events: none;
-  z-index: 25;
+  z-index: 45;
+  overflow: hidden;
+  -webkit-transform: translate3d(0, 0, 0);
+  transform: translate3d(0, 0, 0);
+  transition: opacity 0.35s ease;
+}
+
+.festive-snow-layer.is-paused {
+  opacity: 0;
+}
+
+.festive-snow-layer.is-paused .snow-drop,
+.festive-snow-layer.is-paused .snow-flake {
+  animation-play-state: paused;
+}
+
+.snow-drop {
+  position: absolute;
+  top: -24px;
+  will-change: transform;
+  animation: snowFall var(--fall-dur, 12s) linear var(--fall-delay, 0s) infinite;
+}
+
+.snow-flake {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  will-change: transform;
+  animation: snowSway var(--sway-dur, 4.5s) ease-in-out infinite alternate;
+}
+
+.snow-dot {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.96) 0%, rgba(248, 246, 242, 0.55) 65%, rgba(248, 246, 242, 0) 100%);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
+}
+
+.snow-gold {
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 232, 165, 0.95) 0%, rgba(232, 185, 86, 0.45) 55%, rgba(232, 185, 86, 0) 100%);
+  box-shadow: 0 0 10px rgba(245, 206, 107, 0.5);
+}
+
+.snow-crystal {
+  color: rgba(255, 252, 245, 0.92);
+  filter: drop-shadow(0 0 4px rgba(255, 244, 214, 0.55));
+}
+
+@supports (overflow-x: clip) {
+  html,
+  body {
+    overflow-x: clip;
+  }
+}
+
+@keyframes snowFall {
+  0% {
+    -webkit-transform: translate3d(0, -4vh, 0);
+    transform: translate3d(0, -4vh, 0);
+  }
+  100% {
+    -webkit-transform: translate3d(0, 108vh, 0);
+    transform: translate3d(0, 108vh, 0);
+    transform: translate3d(0, 108lvh, 0);
+  }
+}
+
+@keyframes snowSway {
+  0% {
+    -webkit-transform: translate3d(0, 0, 0) rotate(0deg);
+    transform: translate3d(0, 0, 0) rotate(0deg);
+  }
+  100% {
+    -webkit-transform: translate3d(var(--sway-x, 18px), 0, 0) rotate(140deg);
+    transform: translate3d(var(--sway-x, 18px), 0, 0) rotate(140deg);
+  }
+}
+
+/* Якщо на iPhone увімкнено «Зменшення руху», сніжинки лишаються видимими з максимально спокійним темпом */
+@media (prefers-reduced-motion: reduce) {
+  .snow-drop {
+    animation-duration: 38s;
+  }
+
+  .snow-flake {
+    animation-duration: 14s;
+  }
+}
+
+@media (max-width: 640px) {
+  .snow-desktop-only {
+    display: none;
+  }
 }
 
 /* ─── Оновлена скляна шапка сайту ─── */
