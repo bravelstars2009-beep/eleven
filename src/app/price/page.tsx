@@ -56,9 +56,9 @@ const DEFAULT_SERVICES: Service[] = [
 ];
 
 const CATEGORIES = [
-  { id: "premium", title: "ПРЕМІУМ ТА КОМПЛЕКСИ", subtitle: "Повний релакс та королівський догляд" },
   { id: "haircuts", title: "СТРИЖКИ ЧОЛОВІЧІ", subtitle: "Бездоганна техніка та сучасні форми" },
   { id: "beard", title: "БОРОДА ТА ГОЛІННЯ", subtitle: "Традиції небезпечної бритви та моделювання" },
+  { id: "premium", title: "ПРЕМІУМ ТА КОМПЛЕКСИ", subtitle: "Повний релакс та королівський догляд" },
   { id: "additional", title: "ДОДАТКОВІ ПОСЛУГИ", subtitle: "Деталі, що формують завершений образ" }
 ];
 

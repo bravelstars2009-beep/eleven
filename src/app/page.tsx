@@ -62,13 +62,30 @@ interface PendingTelegramBooking {
   status: "pending" | "awaiting_phone";
 }
 
-const CATEGORY_TABS: { key: string; label: string }[] = [
-  { key: "haircuts", label: "Стрижки" },
-  { key: "beard", label: "Борода" },
-  { key: "premium", label: "Преміум" },
-  { key: "additional", label: "Додатково" },
-  { key: "all", label: "Усі" },
+const EXTRA_GROUPS: { key: string; label: string }[] = [
+  { key: "beard", label: "Борода та гоління" },
+  { key: "premium", label: "Преміум та SPA" },
+  { key: "additional", label: "Корекція та догляд" },
 ];
+
+function isPrimaryHaircut(s: ServiceItem): boolean {
+  const cat = (s.category || "haircuts").toLowerCase();
+  const name = (s.name || "").toLowerCase();
+  return cat === "haircuts" || name.includes("дитяч");
+}
+
+function sortPrimaryHaircuts(list: ServiceItem[]): ServiceItem[] {
+  return [...list].sort((a, b) => {
+    // Спочатку базові стрижки обраного майстра, потім загальні комплекси («тато + син», «королівське гоління»)
+    const aSpec = a.barber_id && a.barber_id !== "all" ? 0 : 1;
+    const bSpec = b.barber_id && b.barber_id !== "all" ? 0 : 1;
+    if (aSpec !== bSpec) return aSpec - bSpec;
+    const aKid = (a.name || "").toLowerCase().includes("дитяч") ? 1 : 0;
+    const bKid = (b.name || "").toLowerCase().includes("дитяч") ? 1 : 0;
+    if (aKid !== bKid) return aKid - bKid;
+    return a.id - b.id;
+  });
+}
 
 const WEEKDAYS_LOWER = ["понеділок", "вівторок", "середа", "четвер", "пятниця", "субота", "неділя"];
 
@@ -190,7 +207,7 @@ export default function Home() {
   const [barbers, setBarbers] = useState<Barber[]>([]);
   const [selectedBarber, setSelectedBarber] = useState("");
   const [services, setServices] = useState<ServiceItem[]>([]);
-  const [activeCategory, setActiveCategory] = useState<string>("haircuts");
+  const [serviceTab, setServiceTab] = useState<"haircuts" | "extra">("haircuts");
   const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
 
   const [selectedDate, setSelectedDate] = useState("");
@@ -301,13 +318,13 @@ export default function Home() {
         const list: ServiceItem[] = data.services || [];
         setServices(list);
 
-        // Спочатку шукаємо категорію «Стрижки», щоб клієнт не гортав повз SPA-комплекси
-        const haircuts = list.filter((s) => (s.category || "haircuts") === "haircuts");
+        // Спочатку відкриваємо «Стрижки» (з основними стрижками на початку списку)
+        const haircuts = sortPrimaryHaircuts(list.filter(isPrimaryHaircut));
         if (haircuts.length > 0) {
-          setActiveCategory("haircuts");
+          setServiceTab("haircuts");
           setSelectedService(haircuts[0]);
         } else {
-          setActiveCategory("all");
+          setServiceTab("extra");
           setSelectedService(list[0] || null);
         }
       })
@@ -342,26 +359,33 @@ export default function Home() {
     };
   }, [selectedBarber]);
 
-  // Доступні категорії для поточного майстра з лічильниками
-  const categoryCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: services.length };
-    for (const s of services) {
-      const cat = s.category || "haircuts";
-      counts[cat] = (counts[cat] || 0) + 1;
+  // Розподіл на 2 чисті вкладки: «Стрижки» та «Додатково» (згруповане за підрозділами)
+  const primaryServices = useMemo(
+    () => sortPrimaryHaircuts(services.filter(isPrimaryHaircut)),
+    [services]
+  );
+
+  const extraServices = useMemo(
+    () => services.filter((s) => !isPrimaryHaircut(s)),
+    [services]
+  );
+
+  const extraGroups = useMemo(() => {
+    const knownKeys = new Set(EXTRA_GROUPS.map((g) => g.key));
+    const groups = EXTRA_GROUPS.map((g) => ({
+      key: g.key,
+      label: g.label,
+      items: extraServices.filter((s) => (s.category || "additional") === g.key),
+    })).filter((g) => g.items.length > 0);
+
+    const otherItems = extraServices.filter((s) => !knownKeys.has(s.category || "additional"));
+    if (otherItems.length > 0) {
+      groups.push({ key: "other", label: "Інше", items: otherItems });
     }
-    return counts;
-  }, [services]);
+    return groups;
+  }, [extraServices]);
 
-  const visibleCategories = useMemo(() => {
-    const nonAll = CATEGORY_TABS.filter((t) => t.key !== "all" && (categoryCounts[t.key] || 0) > 0);
-    if (nonAll.length <= 1) return nonAll;
-    return [...nonAll, { key: "all", label: "Усі" }];
-  }, [categoryCounts]);
-
-  const filteredServices = useMemo(() => {
-    if (activeCategory === "all") return services;
-    return services.filter((s) => (s.category || "haircuts") === activeCategory);
-  }, [services, activeCategory]);
+  const selectedInExtra = !!selectedService && !isPrimaryHaircut(selectedService);
 
   // Завантаження вільних годин
   const refreshSlots = useCallback(
@@ -764,73 +788,122 @@ export default function Home() {
                     </div>
                   </div>
 
-                  {/* ── 02. Процедура з швидкими категоріями (без тісного вкладеного скролу) ── */}
+                  {/* ── 02. Процедура: 2 чисті вкладки «Стрижки» та «Додатково» ── */}
                   {selectedBarber && (
                     <div className="input-group">
                       <label className="input-label">02 · Оберіть процедуру</label>
 
-                      {visibleCategories.length > 1 && (
-                        <div className="svc-cat-tabs" role="group" aria-label="Категорії послуг">
-                          {visibleCategories.map((cat) => {
-                            const isActive = activeCategory === cat.key;
-                            const count = categoryCounts[cat.key] || 0;
+                      {primaryServices.length > 0 && extraServices.length > 0 && (
+                        <div className="svc-seg-bar" role="group" aria-label="Розділи послуг">
+                          <button
+                            type="button"
+                            aria-pressed={serviceTab === "haircuts"}
+                            className="svc-seg-btn"
+                            onClick={() => setServiceTab("haircuts")}
+                          >
+                            <IconScissors size={14} />
+                            <span>Стрижки</span>
+                            <span className="svc-cat-count">{primaryServices.length}</span>
+                            {selectedService && !selectedInExtra && serviceTab !== "haircuts" && (
+                              <span className="svc-selected-dot" aria-label="Обрано послугу в цьому розділі" />
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            aria-pressed={serviceTab === "extra"}
+                            className="svc-seg-btn"
+                            onClick={() => setServiceTab("extra")}
+                          >
+                            <IconSparkles size={14} />
+                            <span>Додатково</span>
+                            <span className="svc-cat-count">{extraServices.length}</span>
+                            {selectedInExtra && serviceTab !== "extra" && (
+                              <span className="svc-selected-dot" aria-label="Обрано послугу в цьому розділі" />
+                            )}
+                          </button>
+                        </div>
+                      )}
+
+                      {serviceTab === "haircuts" && primaryServices.length > 0 ? (
+                        <div className="service-pick-grid">
+                          {primaryServices.map((s) => {
+                            const isSelected = selectedService?.id === s.id;
                             return (
                               <button
-                                key={cat.key}
                                 type="button"
-                                aria-pressed={isActive}
-                                className="svc-cat-pill"
-                                onClick={(e) => {
-                                  setActiveCategory(cat.key);
-                                  e.currentTarget.scrollIntoView({
-                                    behavior: "smooth",
-                                    block: "nearest",
-                                    inline: "nearest",
-                                  });
+                                key={s.id}
+                                onClick={() => {
+                                  setSelectedService(s);
+                                  setSelectedSlot("");
                                 }}
+                                className={`pick-card service-card-compact ${isSelected ? "selected" : ""}`}
                               >
-                                <span>{cat.label}</span>
-                                <span className="svc-cat-count">{count}</span>
+                                <div className="service-pick-top">
+                                  <div className="pick-card-title">{formatServiceTitle(s.name)}</div>
+                                  {isSelected && (
+                                    <span className="service-card-check" aria-hidden="true">
+                                      <IconCheck size={12} />
+                                    </span>
+                                  )}
+                                </div>
+
+                                {s.description && <div className="pick-card-desc">{s.description}</div>}
+
+                                <div className="service-card-meta-row">
+                                  <span className="pick-card-price">{s.price}</span>
+                                  <span className="service-dur-tag">
+                                    <IconClock size={12} /> {s.duration || 60} хв
+                                  </span>
+                                </div>
                               </button>
                             );
                           })}
                         </div>
+                      ) : (
+                        <div className="svc-extra-groups">
+                          {extraGroups.map((grp) => (
+                            <div key={grp.key} className="svc-subgroup">
+                              <div className="svc-subgroup-label">
+                                <span>{grp.label}</span>
+                              </div>
+                              <div className="service-pick-grid">
+                                {grp.items.map((s) => {
+                                  const isSelected = selectedService?.id === s.id;
+                                  return (
+                                    <button
+                                      type="button"
+                                      key={s.id}
+                                      onClick={() => {
+                                        setSelectedService(s);
+                                        setSelectedSlot("");
+                                      }}
+                                      className={`pick-card service-card-compact ${isSelected ? "selected" : ""}`}
+                                    >
+                                      <div className="service-pick-top">
+                                        <div className="pick-card-title">{formatServiceTitle(s.name)}</div>
+                                        {isSelected && (
+                                          <span className="service-card-check" aria-hidden="true">
+                                            <IconCheck size={12} />
+                                          </span>
+                                        )}
+                                      </div>
+
+                                      {s.description && <div className="pick-card-desc">{s.description}</div>}
+
+                                      <div className="service-card-meta-row">
+                                        <span className="pick-card-price">{s.price}</span>
+                                        <span className="service-dur-tag">
+                                          <IconClock size={12} /> {s.duration || 60} хв
+                                        </span>
+                                      </div>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
                       )}
-
-                      <div className="service-pick-grid">
-                        {filteredServices.map((s) => {
-                          const isSelected = selectedService?.id === s.id;
-                          return (
-                            <button
-                              type="button"
-                              key={s.id}
-                              onClick={() => {
-                                setSelectedService(s);
-                                setSelectedSlot("");
-                              }}
-                              className={`pick-card service-card-compact ${isSelected ? "selected" : ""}`}
-                            >
-                              <div className="service-pick-top">
-                                <div className="pick-card-title">{formatServiceTitle(s.name)}</div>
-                                {isSelected && (
-                                  <span className="service-card-check" aria-hidden="true">
-                                    <IconCheck size={12} />
-                                  </span>
-                                )}
-                              </div>
-
-                              {s.description && <div className="pick-card-desc">{s.description}</div>}
-
-                              <div className="service-card-meta-row">
-                                <span className="pick-card-price">{s.price}</span>
-                                <span className="service-dur-tag">
-                                  <IconClock size={12} /> {s.duration || 60} хв
-                                </span>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
                     </div>
                   )}
 
