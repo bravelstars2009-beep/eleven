@@ -439,6 +439,44 @@ const DDL = `
     value TEXT NOT NULL,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
+
+  /* ─── Тимчасові чернетки бронювань (живуть 15 хв, видаляються автоматично — жодного сміття в БД) ─── */
+  CREATE TABLE IF NOT EXISTS pending_bookings (
+    token TEXT PRIMARY KEY,
+    barber_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    time_slot TEXT NOT NULL,
+    service_id INTEGER,
+    service_name TEXT,
+    service_price TEXT,
+    duration INTEGER NOT NULL DEFAULT 60,
+    ip_address TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    telegram_id TEXT,
+    customer_email TEXT,
+    customer_name TEXT,
+    customer_phone TEXT,
+    booking_id INTEGER,
+    error_message TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_pending_bookings_exp ON pending_bookings (expires_at);
+  CREATE INDEX IF NOT EXISTS idx_pending_bookings_tg ON pending_bookings (telegram_id);
+
+  /* ─── Одноразові токени швидкого входу через Telegram (живуть 10 хв) ─── */
+  CREATE TABLE IF NOT EXISTS telegram_auth_tokens (
+    token TEXT PRIMARY KEY,
+    ip_address TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    telegram_id TEXT,
+    customer_email TEXT,
+    customer_name TEXT,
+    customer_phone TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_tg_auth_exp ON telegram_auth_tokens (expires_at);
 `;
 
 export async function ensureSchema(): Promise<void> {

@@ -1,17 +1,17 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { REVENUE_SQL } from '@/lib/crm';
 import { round2, toNumber } from '@/lib/money';
+import { getCurrentClient } from '@/lib/client-session';
 
 export const dynamic = 'force-dynamic';
 
 /** Історія візитів для особистого кабінету: повертає лише записи поточного авторизованого клієнта. */
 export async function GET() {
-  const session = await getServerSession();
-  const email = session?.user?.email;
-  if (!email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const client = await getCurrentClient();
+  if (!client) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const email = client.email;
 
   try {
     await ensureSchema();

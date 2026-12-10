@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useId, Fragment, type ReactNode } from "react";
+import { useState, useEffect, useRef, useId, useMemo, useCallback, Fragment, type ReactNode } from "react";
 import Link from "next/link";
 import { format, addDays } from "date-fns";
 import { uk } from "date-fns/locale";
@@ -9,10 +9,12 @@ import {
   IconCalendar,
   IconCheck,
   IconClock,
+  IconClose,
   IconScissors,
   IconSnowflake,
   IconSparkles,
   IconStarFilled,
+  IconTelegram,
 } from "@/components/Icons";
 
 interface Barber {
@@ -23,10 +25,93 @@ interface Barber {
   days_off?: string;
 }
 
+interface ServiceItem {
+  id: number;
+  name: string;
+  price: string;
+  duration?: number;
+  category?: string;
+  description?: string;
+  barber_id?: string;
+}
+
 interface DayAvailability {
   date: string;
   working: boolean;
   freeCount: number;
+}
+
+interface ClientProfile {
+  name: string;
+  email: string;
+  displayContact: string;
+  phone: string | null;
+  verified: boolean;
+  authType: "google" | "telegram";
+}
+
+interface PendingTelegramBooking {
+  token: string;
+  botUrl: string;
+  barberName: string;
+  serviceName: string;
+  servicePrice: string;
+  duration: number;
+  date: string;
+  timeSlot: string;
+  status: "pending" | "awaiting_phone";
+}
+
+const CATEGORY_TABS: { key: string; label: string }[] = [
+  { key: "haircuts", label: "Стрижки" },
+  { key: "beard", label: "Борода" },
+  { key: "premium", label: "Преміум" },
+  { key: "additional", label: "Додатково" },
+  { key: "all", label: "Усі" },
+];
+
+const WEEKDAYS_LOWER = ["понеділок", "вівторок", "середа", "четвер", "пятниця", "субота", "неділя"];
+
+function hasAllWeekdaysOff(daysOffStr?: string): boolean {
+  if (!daysOffStr) return false;
+  const norm = daysOffStr.toLowerCase().replace(/['ʼ’]/g, "");
+  return WEEKDAYS_LOWER.every((w) => norm.includes(w));
+}
+
+/** Помʼякшує КАПСЛОК у назвах послуг для легкого читання, не чіпаючи абревіатури (SPA, PREMIUM, WAX). */
+function formatServiceTitle(raw: string): string {
+  const s = String(raw || "").trim();
+  if (!s) return "Послуга";
+  const letters = s.replace(/[^A-Za-zА-Яа-яІіЇїЄєҐґ]/g, "");
+  const uppers = letters.replace(/[^A-ZА-ЯІЇЄҐ]/g, "");
+  // Якщо текст уже змішаного регістру — залишаємо як є
+  if (letters.length > 0 && uppers.length / letters.length < 0.7) {
+    return s;
+  }
+  const keepUpper = new Set(["SPA", "PREMIUM", "PREMIUM+", "WAX", "VIP", "ELEVEN"]);
+  const cleaned = s
+    .replace(/:\s*\[([^\]]+)\]/g, ": $1")
+    .replace(/\s*\[([^\]]+)\]/g, " ($1)")
+    .replace(/\s*\|\s*/g, " · ")
+    .toLowerCase();
+
+  let firstCapDone = false;
+  return cleaned
+    .split(/(\s+)/)
+    .map((tok) => {
+      if (/^\s+$/.test(tok)) return tok;
+      const bare = tok.replace(/^[(["«]+|[)\]"»,.:;!?]+$/g, "");
+      const upperBare = bare.toUpperCase();
+      if (keepUpper.has(upperBare)) {
+        return tok.replace(bare, upperBare);
+      }
+      if (!firstCapDone && /[a-zа-яіїєґ]/.test(tok)) {
+        firstCapDone = true;
+        return tok.replace(/[a-zа-яіїєґ]/, (ch) => ch.toUpperCase());
+      }
+      return tok;
+    })
+    .join("");
 }
 
 function useFadeIn() {
@@ -41,7 +126,7 @@ function useFadeIn() {
           observer.unobserve(el);
         }
       },
-      { threshold: 0.1 }
+      { threshold: 0.08 }
     );
     observer.observe(el);
     return () => observer.disconnect();
@@ -49,194 +134,11 @@ function useFadeIn() {
   return ref;
 }
 
-/** Безпечний рендер заголовка без dangerouslySetInnerHTML: підтримує лише <br/> та <em>…</em>. */
-function renderSafeHeroTitle(raw: string): ReactNode {
-  const tokens = String(raw || "").split(/(<br\s*\/?>|<em>[\s\S]*?<\/em>)/gi);
-  return tokens.map((part, idx) => {
-    if (!part) return null;
-    if (/^<br\s*\/?>$/i.test(part)) return <br key={idx} />;
-    const emMatch = part.match(/^<em>([\s\S]*?)<\/em>$/i);
-    if (emMatch) {
-      const inner = emMatch[1].replace(/<[^>]*>/g, "");
-      return <em key={idx}>{inner}</em>;
-    }
-    return <Fragment key={idx}>{part.replace(/<[^>]*>/g, "")}</Fragment>;
-  });
-}
-
-export default function Home() {
-  const { data: session } = useSession();
-
-  const [barbers, setBarbers] = useState<Barber[]>([]);
-  const [selectedBarber, setSelectedBarber] = useState("");
-  const [selectedDate, setSelectedDate] = useState("");
-  const [calendarDays, setCalendarDays] = useState<Record<string, DayAvailability>>({});
-  const [availableSlots, setAvailableSlots] = useState<{ time: string; available: boolean }[]>([]);
-  const [loadingSlots, setLoadingSlots] = useState(false);
-  const [slotDayOff, setSlotDayOff] = useState(false);
-  const [selectedSlot, setSelectedSlot] = useState("");
-  const [daysOff, setDaysOff] = useState<string[]>([]);
-  const [services, setServices] = useState<any[]>([]);
-  const [selectedService, setSelectedService] = useState<any | null>(null);
-
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
-  const [cancelId, setCancelId] = useState<number | null>(null);
-  const [activeBookings, setActiveBookings] = useState<any[]>([]);
-
-  const [isVerified, setIsVerified] = useState(false);
-  const [verifyCode, setVerifyCode] = useState("");
-  const [isCheckingVerify, setIsCheckingVerify] = useState(true);
-
-  const [heroTitle, setHeroTitle] = useState("Твій стиль.<br/><em>Твої правила.</em>");
-  const [heroDescription, setHeroDescription] = useState(
-    "Не ховайся від світу. Дивись йому прямо в очі. Запишись онлайн за 1 хвилину."
-  );
-  const [festiveEnabled, setFestiveEnabled] = useState(true);
-
-  const bookingRef = useFadeIn();
-  const cancelDialogRef = useRef<HTMLDialogElement>(null);
-  const cancelTitleId = useId();
-
-  const dates = Array.from({ length: 14 }, (_, i) => format(addDays(new Date(), i), "yyyy-MM-dd"));
-
+/** Підключає fallback light-dismiss для <dialog closedby="any"> у Safari. */
+function useDialogLightDismiss(ref: React.RefObject<HTMLDialogElement | null>, onClose: () => void) {
   useEffect(() => {
-    fetch("/api/admin/barbers")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.barbers && data.barbers.length > 0) {
-          setBarbers(data.barbers);
-        }
-      })
-      .catch(() => {});
-
-    fetch("/api/admin/settings")
-      .then((r) => r.json())
-      .then((data) => {
-        if (data.days_off) {
-          const disabledDays = data.days_off
-            .split(",")
-            .map((d: string) => d.trim())
-            .filter(Boolean);
-          setDaysOff(disabledDays);
-        }
-        if (data.hero_title) setHeroTitle(data.hero_title);
-        if (data.hero_description) setHeroDescription(data.hero_description);
-        if (data.festive_theme) setFestiveEnabled(data.festive_theme === "new_year");
-      })
-      .catch(() => {});
-  }, []);
-
-  // Завантажуємо послуги та календар робочих днів обраного майстра
-  useEffect(() => {
-    if (!selectedBarber) {
-      setServices([]);
-      setSelectedService(null);
-      setCalendarDays({});
-      return;
-    }
-
-    fetch("/api/services?barberId=" + selectedBarber)
-      .then((r) => r.json())
-      .then((data) => {
-        const list = data.services || [];
-        setServices(list);
-        setSelectedService(list.length > 0 ? list[0] : null);
-      })
-      .catch(() => {});
-
-    fetch("/api/bookings?action=calendar_days&barberId=" + selectedBarber)
-      .then((r) => r.json())
-      .then((data) => {
-        const map: Record<string, DayAvailability> = {};
-        for (const d of data.days || []) map[d.date] = d;
-        setCalendarDays(map);
-      })
-      .catch(() => setCalendarDays({}));
-  }, [selectedBarber]);
-
-  const fetchUserBookings = async () => {
-    if (!session?.user?.email) return;
-    try {
-      const res = await fetch("/api/bookings?action=user_bookings");
-      const data = await res.json();
-      if (data.bookings) setActiveBookings(data.bookings);
-    } catch {}
-  };
-
-  const checkVerification = async () => {
-    if (!session?.user?.email) return;
-    try {
-      const res = await fetch("/api/user/status");
-      const data = await res.json();
-      if (data.isVerified) {
-        setIsVerified(true);
-      } else {
-        setVerifyCode(data.code);
-        setIsVerified(false);
-      }
-    } catch {
-    } finally {
-      setIsCheckingVerify(false);
-    }
-  };
-
-  useEffect(() => {
-    if (session?.user?.email) {
-      checkVerification();
-      fetchUserBookings();
-    }
-  }, [session]);
-
-  useEffect(() => {
-    let interval: ReturnType<typeof setInterval> | undefined;
-    if (session?.user?.email && !isVerified && !isCheckingVerify) {
-      interval = setInterval(() => {
-        checkVerification();
-      }, 3000);
-    }
-    return () => {
-      if (interval) clearInterval(interval);
-    };
-  }, [session, isVerified, isCheckingVerify]);
-
-  useEffect(() => {
-    if (selectedBarber && selectedDate) {
-      const duration = selectedService?.duration || 60;
-      setLoadingSlots(true);
-      setSlotDayOff(false);
-      fetch(
-        `/api/bookings?action=slots&barberId=${selectedBarber}&date=${selectedDate}&duration=${duration}`
-      )
-        .then((res) => res.json())
-        .then((data) => {
-          setAvailableSlots(data.availableSlots || []);
-          setSlotDayOff(!!data.dayOff);
-          setSelectedSlot("");
-        })
-        .catch(() => setAvailableSlots([]))
-        .finally(() => setLoadingSlots(false));
-    } else {
-      setAvailableSlots([]);
-      setSlotDayOff(false);
-    }
-  }, [selectedBarber, selectedDate, selectedService]);
-
-  // Синхронізуємо нативний <dialog> скасування + fallback light-dismiss для Safari
-  useEffect(() => {
-    const dialog = cancelDialogRef.current;
+    const dialog = ref.current;
     if (!dialog) return;
-    if (cancelId !== null) {
-      if (!dialog.open) dialog.showModal();
-    } else if (dialog.open) {
-      dialog.close();
-    }
-  }, [cancelId]);
-
-  useEffect(() => {
-    const dialog = cancelDialogRef.current;
-    if (!dialog) return;
-    const onClose = () => setCancelId(null);
     dialog.addEventListener("close", onClose);
 
     if (!("closedBy" in HTMLDialogElement.prototype)) {
@@ -261,10 +163,343 @@ export default function Home() {
     }
 
     return () => dialog.removeEventListener("close", onClose);
+  }, [ref, onClose]);
+}
+
+/** Безпечний рендер заголовка без dangerouslySetInnerHTML: підтримує лише <br/> та <em>…</em>. */
+function renderSafeHeroTitle(raw: string): ReactNode {
+  const tokens = String(raw || "").split(/(<br\s*\/?>|<em>[\s\S]*?<\/em>)/gi);
+  return tokens.map((part, idx) => {
+    if (!part) return null;
+    if (/^<br\s*\/?>$/i.test(part)) return <br key={idx} />;
+    const emMatch = part.match(/^<em>([\s\S]*?)<\/em>$/i);
+    if (emMatch) {
+      const inner = emMatch[1].replace(/<[^>]*>/g, "");
+      return <em key={idx}>{inner}</em>;
+    }
+    return <Fragment key={idx}>{part.replace(/<[^>]*>/g, "")}</Fragment>;
+  });
+}
+
+export default function Home() {
+  const { data: session } = useSession();
+
+  const [client, setClient] = useState<ClientProfile | null>(null);
+  const [activeBookings, setActiveBookings] = useState<any[]>([]);
+
+  const [barbers, setBarbers] = useState<Barber[]>([]);
+  const [selectedBarber, setSelectedBarber] = useState("");
+  const [services, setServices] = useState<ServiceItem[]>([]);
+  const [activeCategory, setActiveCategory] = useState<string>("haircuts");
+  const [selectedService, setSelectedService] = useState<ServiceItem | null>(null);
+
+  const [selectedDate, setSelectedDate] = useState("");
+  const [calendarDays, setCalendarDays] = useState<Record<string, DayAvailability>>({});
+  const [calendarLoaded, setCalendarLoaded] = useState(false);
+  const [availableSlots, setAvailableSlots] = useState<{ time: string; available: boolean }[]>([]);
+  const [loadingSlots, setLoadingSlots] = useState(false);
+  const [slotDayOff, setSlotDayOff] = useState(false);
+  const [selectedSlot, setSelectedSlot] = useState("");
+  const [daysOff, setDaysOff] = useState<string[]>([]);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [message, setMessage] = useState<{ type: "error" | "success"; text: string } | null>(null);
+  const [cancelId, setCancelId] = useState<number | null>(null);
+  const [tgPending, setTgPending] = useState<PendingTelegramBooking | null>(null);
+
+  const [heroTitle, setHeroTitle] = useState("Твій стиль.<br/><em>Твої правила.</em>");
+  const [heroDescription, setHeroDescription] = useState(
+    "Не ховайся від світу. Дивись йому прямо в очі. Запишись онлайн за 1 хвилину."
+  );
+  const [festiveEnabled, setFestiveEnabled] = useState(true);
+
+  const bookingRef = useFadeIn();
+  const cancelDialogRef = useRef<HTMLDialogElement>(null);
+  const tgDialogRef = useRef<HTMLDialogElement>(null);
+  const cancelTitleId = useId();
+  const tgTitleId = useId();
+
+  const dates = useMemo(
+    () => Array.from({ length: 14 }, (_, i) => format(addDays(new Date(), i), "yyyy-MM-dd")),
+    []
+  );
+
+  // Завантаження поточного клієнта (Telegram-кука або Google-сесія) та його активних записів
+  const refreshClient = useCallback(async () => {
+    try {
+      const res = await fetch("/api/client/me", { cache: "no-store" });
+      const data = await res.json();
+      if (data.signedIn && data.client) {
+        setClient(data.client);
+        setActiveBookings(data.bookings || []);
+      } else {
+        setClient(null);
+        setActiveBookings([]);
+      }
+    } catch {
+      setClient(null);
+      setActiveBookings([]);
+    }
   }, []);
 
-  const handleBooking = async (e: React.FormEvent) => {
-    e.preventDefault();
+  useEffect(() => {
+    refreshClient();
+    const onChanged = () => refreshClient();
+    window.addEventListener("eleven-client-changed", onChanged);
+    return () => window.removeEventListener("eleven-client-changed", onChanged);
+  }, [refreshClient, session]);
+
+  // Завантаження майстрів та налаштувань (автовибір першого доступного майстра)
+  useEffect(() => {
+    fetch("/api/admin/barbers")
+      .then((r) => r.json())
+      .then((data) => {
+        const list: Barber[] = data.barbers || [];
+        if (list.length > 0) {
+          setBarbers(list);
+          // Автоматично обираємо першого майстра з відкритим графіком (щоб одразу було видно вільні години)
+          const firstOpen = list.find((b) => !hasAllWeekdaysOff(b.days_off)) || list[0];
+          setSelectedBarber((prev) => prev || String(firstOpen.id));
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/admin/settings")
+      .then((r) => r.json())
+      .then((data) => {
+        if (data.days_off) {
+          const disabledDays = data.days_off
+            .split(",")
+            .map((d: string) => d.trim())
+            .filter(Boolean);
+          setDaysOff(disabledDays);
+        }
+        if (data.hero_title) setHeroTitle(data.hero_title);
+        if (data.hero_description) setHeroDescription(data.hero_description);
+        if (data.festive_theme) setFestiveEnabled(data.festive_theme === "new_year");
+      })
+      .catch(() => {});
+  }, []);
+
+  // Завантаження послуг та календаря робочих днів обраного майстра + автовибір найближчої дати
+  useEffect(() => {
+    if (!selectedBarber) {
+      setServices([]);
+      setSelectedService(null);
+      setCalendarDays({});
+      setCalendarLoaded(false);
+      return;
+    }
+
+    let cancelled = false;
+    setCalendarLoaded(false);
+
+    fetch("/api/services?barberId=" + encodeURIComponent(selectedBarber))
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        const list: ServiceItem[] = data.services || [];
+        setServices(list);
+
+        // Спочатку шукаємо категорію «Стрижки», щоб клієнт не гортав повз SPA-комплекси
+        const haircuts = list.filter((s) => (s.category || "haircuts") === "haircuts");
+        if (haircuts.length > 0) {
+          setActiveCategory("haircuts");
+          setSelectedService(haircuts[0]);
+        } else {
+          setActiveCategory("all");
+          setSelectedService(list[0] || null);
+        }
+      })
+      .catch(() => {});
+
+    fetch("/api/bookings?action=calendar_days&barberId=" + encodeURIComponent(selectedBarber))
+      .then((r) => r.json())
+      .then((data) => {
+        if (cancelled) return;
+        const daysList: DayAvailability[] = data.days || [];
+        const map: Record<string, DayAvailability> = {};
+        for (const d of daysList) map[d.date] = d;
+        setCalendarDays(map);
+        setCalendarLoaded(true);
+
+        // Автовибір найближчого робочого дня з вільними годинами
+        const bestDay =
+          daysList.find((d) => d.working && d.freeCount > 0) ||
+          daysList.find((d) => d.working) ||
+          null;
+        setSelectedDate(bestDay ? bestDay.date : "");
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCalendarDays({});
+          setCalendarLoaded(true);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedBarber]);
+
+  // Доступні категорії для поточного майстра з лічильниками
+  const categoryCounts = useMemo(() => {
+    const counts: Record<string, number> = { all: services.length };
+    for (const s of services) {
+      const cat = s.category || "haircuts";
+      counts[cat] = (counts[cat] || 0) + 1;
+    }
+    return counts;
+  }, [services]);
+
+  const visibleCategories = useMemo(() => {
+    const nonAll = CATEGORY_TABS.filter((t) => t.key !== "all" && (categoryCounts[t.key] || 0) > 0);
+    if (nonAll.length <= 1) return nonAll;
+    return [...nonAll, { key: "all", label: "Усі" }];
+  }, [categoryCounts]);
+
+  const filteredServices = useMemo(() => {
+    if (activeCategory === "all") return services;
+    return services.filter((s) => (s.category || "haircuts") === activeCategory);
+  }, [services, activeCategory]);
+
+  // Завантаження вільних годин
+  const refreshSlots = useCallback(
+    async (barberId: string, date: string, duration: number) => {
+      if (!barberId || !date) {
+        setAvailableSlots([]);
+        setSlotDayOff(false);
+        return;
+      }
+      setLoadingSlots(true);
+      setSlotDayOff(false);
+      try {
+        const res = await fetch(
+          `/api/bookings?action=slots&barberId=${encodeURIComponent(barberId)}&date=${encodeURIComponent(
+            date
+          )}&duration=${duration}`,
+          { cache: "no-store" }
+        );
+        const data = await res.json();
+        setAvailableSlots(data.availableSlots || []);
+        setSlotDayOff(!!data.dayOff);
+      } catch {
+        setAvailableSlots([]);
+      } finally {
+        setLoadingSlots(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    setSelectedSlot("");
+    if (selectedBarber && selectedDate) {
+      refreshSlots(selectedBarber, selectedDate, selectedService?.duration || 60);
+    } else {
+      setAvailableSlots([]);
+      setSlotDayOff(false);
+    }
+  }, [selectedBarber, selectedDate, selectedService, refreshSlots]);
+
+  // Синхронізація нативного <dialog> скасування
+  useEffect(() => {
+    const dialog = cancelDialogRef.current;
+    if (!dialog) return;
+    if (cancelId !== null) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [cancelId]);
+
+  const handleCloseCancel = useCallback(() => setCancelId(null), []);
+  useDialogLightDismiss(cancelDialogRef, handleCloseCancel);
+
+  // Синхронізація нативного <dialog> підтвердження в Telegram
+  useEffect(() => {
+    const dialog = tgDialogRef.current;
+    if (!dialog) return;
+    if (tgPending !== null) {
+      if (!dialog.open) dialog.showModal();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [tgPending]);
+
+  const handleCloseTg = useCallback(() => setTgPending(null), []);
+  useDialogLightDismiss(tgDialogRef, handleCloseTg);
+
+  // Опитування статусу підтвердження чернетки в Telegram + миттєва перевірка при поверненні з Telegram
+  useEffect(() => {
+    if (!tgPending?.token) return;
+    let cancelled = false;
+    const token = tgPending.token;
+
+    const poll = async () => {
+      if (cancelled) return;
+      try {
+        const res = await fetch(`/api/bookings/tg-poll?token=${encodeURIComponent(token)}`, {
+          cache: "no-store",
+        });
+        const data = await res.json();
+        if (cancelled) return;
+
+        if (data.status === "confirmed") {
+          setTgPending(null);
+          setSelectedSlot("");
+          setMessage({
+            type: "success",
+            text: `Запис #${data.bookingId} підтверджено! Талон надіслано в Telegram, а цей пристрій запамʼятано — наступний запис буде в 1 клік.`,
+          });
+          await refreshClient();
+          window.dispatchEvent(new Event("eleven-client-changed"));
+          if (selectedBarber && selectedDate) {
+            refreshSlots(selectedBarber, selectedDate, selectedService?.duration || 60);
+          }
+        } else if (data.status === "failed") {
+          setTgPending(null);
+          setMessage({
+            type: "error",
+            text: data.error || "Не вдалося завершити запис. Оберіть інший час.",
+          });
+          if (data.signedIn) {
+            await refreshClient();
+            window.dispatchEvent(new Event("eleven-client-changed"));
+          }
+          if (selectedBarber && selectedDate) {
+            refreshSlots(selectedBarber, selectedDate, selectedService?.duration || 60);
+          }
+        } else if (data.status === "awaiting_phone") {
+          setTgPending((prev) => (prev ? { ...prev, status: "awaiting_phone" } : null));
+        } else if (data.status === "expired") {
+          setTgPending(null);
+          setMessage({
+            type: "error",
+            text: "Час підтвердження минув (15 хв). Натисніть «Записатись» ще раз.",
+          });
+        }
+      } catch {
+        // retry on next tick
+      }
+    };
+
+    const timer = setInterval(poll, 2000);
+    const onResume = () => {
+      if (document.visibilityState !== "hidden") poll();
+    };
+    window.addEventListener("focus", onResume);
+    document.addEventListener("visibilitychange", onResume);
+
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+      window.removeEventListener("focus", onResume);
+      document.removeEventListener("visibilitychange", onResume);
+    };
+  }, [tgPending?.token, refreshClient, refreshSlots, selectedBarber, selectedDate, selectedService]);
+
+  const submitBooking = async () => {
     if (!selectedBarber || !selectedDate || !selectedSlot) {
       setMessage({ type: "error", text: "Оберіть майстра, дату та зручний час." });
       return;
@@ -274,41 +509,61 @@ export default function Home() {
     setMessage(null);
 
     try {
-      const res = await fetch("/api/bookings", {
+      // Якщо пристрій уже підтверджено (Telegram-кука або верифікований Google) — миттєвий запис у 1 клік!
+      if (client?.verified) {
+        const res = await fetch("/api/bookings", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            barberId: selectedBarber,
+            date: selectedDate,
+            timeSlot: selectedSlot,
+            serviceId: selectedService?.id || null,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          setMessage({ type: "error", text: data.error || "Помилка при бронюванні" });
+        } else {
+          setMessage({
+            type: "success",
+            text: `Запис #${data.bookingId} підтверджено! Деталі вже надіслано в Telegram.`,
+          });
+          setSelectedSlot("");
+          await Promise.all([
+            refreshClient(),
+            refreshSlots(selectedBarber, selectedDate, selectedService?.duration || 60),
+          ]);
+        }
+        return;
+      }
+
+      // Перший візит з цього пристрою — створюємо 15-хвилинну чернетку для 1-клік підтвердження в Telegram
+      const res = await fetch("/api/bookings/tg-start", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           barberId: selectedBarber,
           date: selectedDate,
           timeSlot: selectedSlot,
-          customerName: session?.user?.name || "Customer",
-          customerEmail: session?.user?.email,
           serviceId: selectedService?.id || null,
-          serviceName: selectedService?.name || "Стрижка",
-          servicePrice: selectedService?.price || "",
-          duration: selectedService?.duration || 60,
         }),
       });
       const data = await res.json();
-      if (!res.ok) {
-        setMessage({ type: "error", text: data.error || "Помилка при бронюванні" });
+      if (!res.ok || !data.token || !data.botUrl) {
+        setMessage({ type: "error", text: data.error || "Не вдалося підготувати запис." });
       } else {
-        setMessage({
-          type: "success",
-          text: "Ви успішно записані! Підтвердження вже надіслано в Telegram.",
+        setTgPending({
+          token: data.token,
+          botUrl: data.botUrl,
+          barberName: data.barberName,
+          serviceName: data.serviceName,
+          servicePrice: data.servicePrice,
+          duration: data.duration,
+          date: data.date,
+          timeSlot: data.timeSlot,
+          status: "pending",
         });
-
-        const duration = selectedService?.duration || 60;
-        fetch(
-          `/api/bookings?action=slots&barberId=${selectedBarber}&date=${selectedDate}&duration=${duration}`
-        )
-          .then((r) => r.json())
-          .then((d) => {
-            if (d.availableSlots) setAvailableSlots(d.availableSlots);
-          });
-
-        setSelectedSlot("");
-        fetchUserBookings();
       }
     } catch {
       setMessage({ type: "error", text: "Помилка мережі. Спробуйте ще раз." });
@@ -317,27 +572,24 @@ export default function Home() {
     }
   };
 
+  const handleBookingFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    submitBooking();
+  };
+
   const confirmCancel = async () => {
     if (!cancelId) return;
     try {
       const res = await fetch("/api/bookings/cancel", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id: cancelId, customerEmail: session?.user?.email }),
+        body: JSON.stringify({ id: cancelId }),
       });
       if (res.ok) {
-        fetchUserBookings();
         setMessage({ type: "success", text: "Запис скасовано. Час знову вільний." });
-
+        await refreshClient();
         if (selectedBarber && selectedDate) {
-          const duration = selectedService?.duration || 60;
-          fetch(
-            `/api/bookings?action=slots&barberId=${selectedBarber}&date=${selectedDate}&duration=${duration}`
-          )
-            .then((r) => r.json())
-            .then((data) => {
-              if (data.availableSlots) setAvailableSlots(data.availableSlots);
-            });
+          refreshSlots(selectedBarber, selectedDate, selectedService?.duration || 60);
         }
       }
     } catch {}
@@ -351,6 +603,9 @@ export default function Home() {
     date: !!selectedDate,
     slot: !!selectedSlot,
   };
+  const anyWorkingDay = Object.values(calendarDays).some((d) => d.working);
+  const canBook = !isSubmitting && !!selectedBarber && !!selectedDate && !!selectedSlot;
+  const formattedSelectedService = selectedService ? formatServiceTitle(selectedService.name) : "";
 
   return (
     <main>
@@ -394,8 +649,8 @@ export default function Home() {
               <span>Топ-майстри та персональний підхід</span>
             </div>
             <div className="hero-highlight-item">
-              <IconClock size={15} />
-              <span>Бронювання за 1 хвилину</span>
+              <IconTelegram size={15} />
+              <span>Запис за 20 секунд через Telegram</span>
             </div>
             <div className="hero-highlight-item">
               {festiveEnabled ? <IconSnowflake size={15} /> : <IconCalendar size={15} />}
@@ -405,7 +660,7 @@ export default function Home() {
         </section>
       </div>
 
-      {/* ═══ BOOKING STUDIO ═══ */}
+      {/* ═══ BOOKING STUDIO (ВІДКРИТО ОДРАЗУ БЕЗ ЕКРАНУ ВХОДУ) ═══ */}
       <section id="booking" className="light-section">
         <div className="container">
           <div className="booking-shell fade-in-section" ref={bookingRef}>
@@ -417,337 +672,348 @@ export default function Home() {
                 <h2 className="booking-heading">Забронювати візит</h2>
               </div>
 
-              {session && isVerified && (
-                <div className="step-track" aria-label="Кроки бронювання">
-                  <div className={`step-pill ${stepDone.barber ? "done" : "current"}`}>
-                    <span>{stepDone.barber ? <IconCheck size={11} /> : "01"}</span> Майстер
-                  </div>
-                  <div className={`step-pill ${stepDone.service && stepDone.barber ? "done" : stepDone.barber ? "current" : ""}`}>
-                    <span>{stepDone.service && stepDone.barber ? <IconCheck size={11} /> : "02"}</span> Послуга
-                  </div>
-                  <div className={`step-pill ${stepDone.date ? "done" : stepDone.barber ? "current" : ""}`}>
-                    <span>{stepDone.date ? <IconCheck size={11} /> : "03"}</span> Дата
-                  </div>
-                  <div className={`step-pill ${stepDone.slot ? "done" : stepDone.date ? "current" : ""}`}>
-                    <span>{stepDone.slot ? <IconCheck size={11} /> : "04"}</span> Час
-                  </div>
+              <div className="step-track" aria-label="Кроки бронювання">
+                <div className={`step-pill ${stepDone.barber ? "done" : "current"}`}>
+                  <span>{stepDone.barber ? <IconCheck size={11} /> : "01"}</span> Майстер
                 </div>
-              )}
+                <div className={`step-pill ${stepDone.service && stepDone.barber ? "done" : stepDone.barber ? "current" : ""}`}>
+                  <span>{stepDone.service && stepDone.barber ? <IconCheck size={11} /> : "02"}</span> Послуга
+                </div>
+                <div className={`step-pill ${stepDone.date ? "done" : stepDone.barber ? "current" : ""}`}>
+                  <span>{stepDone.date ? <IconCheck size={11} /> : "03"}</span> Дата
+                </div>
+                <div className={`step-pill ${stepDone.slot ? "done" : stepDone.date ? "current" : ""}`}>
+                  <span>{stepDone.slot ? <IconCheck size={11} /> : "04"}</span> Час
+                </div>
+              </div>
             </div>
 
             <div className="grid-2 booking-grid">
               <div>
-                {!session ? (
-                  <div className="booking-auth-card">
-                    <p className="booking-subtext" style={{ marginBottom: "24px" }}>
-                      Для запису авторизуйтесь через Google. Це захищає систему від спаму, зберігає історію ваших візитів
-                      та дозволяє отримувати нагадування у Telegram.
-                    </p>
-                    <button
-                      type="button"
-                      onClick={() => signIn("google")}
-                      className="btn-google"
-                      style={{ maxWidth: "360px" }}
-                    >
-                      <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#EA4335"
-                          d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.16v2.84C3.99 20.53 7.7 23 12 23z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.16C1.43 8.55 1 10.22 1 12s.43 3.45 1.16 4.93l3.68-2.84z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.16 7.07l3.68 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-                        />
-                      </svg>
-                      УВІЙТИ ЧЕРЕЗ GOOGLE
-                    </button>
-                  </div>
-                ) : isCheckingVerify ? (
-                  <div style={{ textAlign: "center", padding: "48px 0", color: "var(--ink-soft)" }}>
-                    Перевірка статусу акаунту…
-                  </div>
-                ) : !isVerified ? (
-                  <div className="booking-verify-card">
-                    <h3 style={{ marginBottom: "14px", fontFamily: "var(--font-serif)", fontSize: "28px" }}>
-                      Захист від спаму
-                    </h3>
-                    <p style={{ color: "var(--ink-soft)", marginBottom: "28px", fontSize: "15px", lineHeight: "1.65" }}>
-                      Для завершення реєстрації та відкриття доступу до запису привʼяжіть свій Telegram. Це робиться лише
-                      один раз — далі бот надсилатиме підтвердження й нагадування за 2 години до візиту.
-                    </p>
-                    <a
-                      href={`https://t.me/ElevenSupportsBot?start=${verifyCode}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="btn-primary"
-                      style={{ textDecoration: "none", display: "block", width: "100%", textAlign: "center" }}
-                    >
-                      ПІДТВЕРДИТИ В TELEGRAM
-                    </a>
-                    <p style={{ fontSize: "12px", marginTop: "20px", color: "var(--ink-faint)" }}>
-                      Після підтвердження в боті ця сторінка оновиться автоматично.
-                    </p>
-                  </div>
-                ) : (
-                  <form onSubmit={handleBooking}>
-                    {message && <div className={"message " + message.type}>{message.text}</div>}
+                <form onSubmit={handleBookingFormSubmit}>
+                  {message && <div className={"message " + message.type}>{message.text}</div>}
 
-                    {/* ── 01. Майстер ── */}
-                    <div className="input-group">
-                      <label className="input-label">01 · Оберіть майстра</label>
-                      <div className="barber-pick-grid">
-                        {barbers.map((b) => {
-                          const isTop =
-                            b.name.toLowerCase().includes("ліл") ||
-                            b.name.toLowerCase().includes("лил") ||
-                            b.title.toLowerCase().includes("топ");
-                          const isSelected = String(selectedBarber) === String(b.id);
-                          return (
-                            <button
-                              type="button"
-                              key={b.id}
-                              onClick={() => {
-                                setSelectedBarber(String(b.id));
-                                setSelectedDate("");
-                                setSelectedSlot("");
-                                setAvailableSlots([]);
-                              }}
-                              className={`pick-card barber-pick-card ${isSelected ? "selected" : ""} ${
-                                isTop ? "featured" : ""
-                              }`}
-                            >
-                              {b.image_base64 ? (
-                                <img
-                                  src={b.image_base64}
-                                  alt={b.name}
-                                  className={`barber-pick-avatar ${isTop ? "top" : ""}`}
-                                />
-                              ) : (
-                                <div className="barber-pick-avatar placeholder">{b.name.slice(0, 1)}</div>
-                              )}
-                              <div className="barber-pick-info">
-                                <div className="pick-card-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-                                  {isTop && (
-                                    <span style={{ color: "var(--accent)" }}>
-                                      <IconStarFilled size={12} />
-                                    </span>
-                                  )}
-                                  {b.name}
-                                </div>
-                                <div className="pick-card-meta">{b.title}</div>
-                              </div>
-                              {isSelected && (
-                                <span className="barber-pick-check" aria-hidden="true">
-                                  <IconCheck size={13} />
-                                </span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
+                  {client?.verified && (
+                    <div className="client-recognized-bar">
+                      <span className="client-recognized-left">
+                        <span className="client-recognized-dot" aria-hidden="true" />
+                        <span>
+                          <strong>{client.name}</strong>
+                          {client.displayContact ? ` · ${client.displayContact}` : ""}
+                        </span>
+                      </span>
+                      <span style={{ fontSize: "12px", color: "var(--ok)", fontWeight: 600 }}>
+                        Запис у 1 клік активний
+                      </span>
                     </div>
+                  )}
 
-                    {/* ── 02. Процедура ── */}
-                    {selectedBarber && (
-                      <div className="input-group">
-                        <label className="input-label">02 · Процедура та вартість</label>
-                        <div className="service-pick-list custom-scrollbar">
-                          {services.map((s) => {
-                            const isSelected = selectedService?.id === s.id;
+                  {/* ── 01. Майстер ── */}
+                  <div className="input-group">
+                    <label className="input-label">01 · Оберіть майстра</label>
+                    <div className="barber-pick-grid">
+                      {barbers.map((b) => {
+                        const isTop =
+                          b.name.toLowerCase().includes("ліл") ||
+                          b.name.toLowerCase().includes("лил") ||
+                          b.title.toLowerCase().includes("топ");
+                        const isSelected = String(selectedBarber) === String(b.id);
+                        return (
+                          <button
+                            type="button"
+                            key={b.id}
+                            onClick={() => {
+                              if (String(selectedBarber) === String(b.id)) return;
+                              setSelectedBarber(String(b.id));
+                              setSelectedDate("");
+                              setSelectedSlot("");
+                              setAvailableSlots([]);
+                            }}
+                            className={`pick-card barber-pick-card ${isSelected ? "selected" : ""} ${
+                              isTop ? "featured" : ""
+                            }`}
+                          >
+                            {b.image_base64 ? (
+                              <img
+                                src={b.image_base64}
+                                alt={b.name}
+                                className={`barber-pick-avatar ${isTop ? "top" : ""}`}
+                              />
+                            ) : (
+                              <div className="barber-pick-avatar placeholder">{b.name.slice(0, 1)}</div>
+                            )}
+                            <div className="barber-pick-info">
+                              <div className="pick-card-title" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+                                {isTop && (
+                                  <span style={{ color: "var(--accent)" }}>
+                                    <IconStarFilled size={12} />
+                                  </span>
+                                )}
+                                {b.name}
+                              </div>
+                              <div className="pick-card-meta">{b.title}</div>
+                            </div>
+                            {isSelected && (
+                              <span className="barber-pick-check" aria-hidden="true">
+                                <IconCheck size={13} />
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* ── 02. Процедура з швидкими категоріями (без тісного вкладеного скролу) ── */}
+                  {selectedBarber && (
+                    <div className="input-group">
+                      <label className="input-label">02 · Оберіть процедуру</label>
+
+                      {visibleCategories.length > 1 && (
+                        <div className="svc-cat-tabs" role="group" aria-label="Категорії послуг">
+                          {visibleCategories.map((cat) => {
+                            const isActive = activeCategory === cat.key;
+                            const count = categoryCounts[cat.key] || 0;
                             return (
                               <button
+                                key={cat.key}
                                 type="button"
-                                key={s.id}
-                                onClick={() => {
-                                  setSelectedService(s);
-                                  setSelectedSlot("");
+                                aria-pressed={isActive}
+                                className="svc-cat-pill"
+                                onClick={(e) => {
+                                  setActiveCategory(cat.key);
+                                  e.currentTarget.scrollIntoView({
+                                    behavior: "smooth",
+                                    block: "nearest",
+                                    inline: "nearest",
+                                  });
                                 }}
-                                className={`pick-card service-pick-card ${isSelected ? "selected" : ""}`}
                               >
-                                <div className="service-pick-top">
-                                  <div className="pick-card-title" style={{ textAlign: "left" }}>
-                                    {s.name}
-                                  </div>
-                                  <span className="chip">
-                                    <IconClock size={12} /> {s.duration || 60} хв
-                                  </span>
-                                </div>
-
-                                {s.description && (
-                                  <div className="pick-card-desc" style={{ textAlign: "left" }}>
-                                    {s.description.length > 96 ? s.description.slice(0, 96) + "…" : s.description}
-                                  </div>
-                                )}
-
-                                <div className="service-pick-foot">
-                                  <span className="pick-card-price">{s.price}</span>
-                                  {isSelected && <span className="service-pick-chosen">Обрано ✓</span>}
-                                </div>
+                                <span>{cat.label}</span>
+                                <span className="svc-cat-count">{count}</span>
                               </button>
                             );
                           })}
                         </div>
-                      </div>
-                    )}
+                      )}
 
-                    {/* ── 03. Дата ── */}
-                    <div className="input-group">
-                      <label className="input-label">03 · Дата візиту</label>
-                      <div className="date-picker-scroll">
-                        {dates.map((dStr) => {
-                          const dObj = new Date(`${dStr}T12:00:00`);
-                          const dayName = format(dObj, "E", { locale: uk });
-                          const fullDayName = format(dObj, "EEEE", { locale: uk }).toLowerCase();
-                          const dayNum = format(dObj, "d");
-                          const monthName = format(dObj, "MMM", { locale: uk });
-                          const isSelected = selectedDate === dStr;
-
-                          const serverDay = calendarDays[dStr];
-                          let isDayOff = daysOff.includes(dStr);
-                          if (serverDay) {
-                            isDayOff = !serverDay.working;
-                          } else if (selectedBarber && !isDayOff) {
-                            const barberData = barbers.find((b) => String(b.id) === String(selectedBarber));
-                            if (barberData?.days_off) {
-                              const bOff = barberData.days_off.toLowerCase().replace(/['ʼ’]/g, "");
-                              const checkDay = fullDayName.replace(/['ʼ’]/g, "");
-                              if (bOff.includes(dStr) || bOff.includes(checkDay)) isDayOff = true;
-                            }
-                          }
-
-                          const disabled = !selectedBarber || isDayOff;
-
+                      <div className="service-pick-grid">
+                        {filteredServices.map((s) => {
+                          const isSelected = selectedService?.id === s.id;
                           return (
                             <button
                               type="button"
-                              key={dStr}
-                              disabled={disabled}
-                              onClick={() => !disabled && setSelectedDate(dStr)}
-                              className={`date-card ${disabled ? "disabled" : ""} ${isSelected ? "selected" : ""}`}
+                              key={s.id}
+                              onClick={() => {
+                                setSelectedService(s);
+                                setSelectedSlot("");
+                              }}
+                              className={`pick-card service-card-compact ${isSelected ? "selected" : ""}`}
                             >
-                              <span className="date-card-month">{monthName}</span>
-                              <span className="date-card-num">{dayNum}</span>
-                              <span className="date-card-day">{dayName}</span>
-                              {selectedBarber && serverDay && (
-                                <span className="date-card-avail">
-                                  {!serverDay.working
-                                    ? "вих"
-                                    : serverDay.freeCount > 0
-                                    ? `${serverDay.freeCount} вільн.`
-                                    : "зайнято"}
+                              <div className="service-pick-top">
+                                <div className="pick-card-title">{formatServiceTitle(s.name)}</div>
+                                {isSelected && (
+                                  <span className="service-card-check" aria-hidden="true">
+                                    <IconCheck size={12} />
+                                  </span>
+                                )}
+                              </div>
+
+                              {s.description && <div className="pick-card-desc">{s.description}</div>}
+
+                              <div className="service-card-meta-row">
+                                <span className="pick-card-price">{s.price}</span>
+                                <span className="service-dur-tag">
+                                  <IconClock size={12} /> {s.duration || 60} хв
                                 </span>
-                              )}
+                              </div>
                             </button>
                           );
                         })}
                       </div>
                     </div>
+                  )}
 
-                    {/* ── 04. Час ── */}
-                    {selectedBarber && selectedDate && (
-                      <div className="input-group">
-                        <label className="input-label">04 · Вільні години</label>
-                        {loadingSlots ? (
-                          <div className="slots-notice">Завантажуємо вільний час…</div>
-                        ) : slotDayOff ? (
-                          <div className="slots-notice">Цього дня майстер не працює. Оберіть іншу дату.</div>
-                        ) : availableSlots.filter((s) => s.available).length === 0 ? (
-                          <div className="slots-notice">
-                            На {selectedDate} усі години вже зайняті. Оберіть, будь ласка, іншу дату.
-                          </div>
-                        ) : (
-                          <div className="time-slots">
-                            {availableSlots.map((slot) => (
-                              <button
-                                type="button"
-                                key={slot.time}
-                                disabled={!slot.available}
-                                onClick={() => slot.available && setSelectedSlot(slot.time)}
-                                className={
-                                  "time-slot " +
-                                  (!slot.available ? "disabled " : "") +
-                                  (selectedSlot === slot.time ? "selected" : "")
-                                }
-                              >
-                                {slot.time}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                  {/* ── 03. Дата ── */}
+                  <div className="input-group">
+                    <label className="input-label">03 · Дата візиту</label>
+                    <div className="date-picker-scroll">
+                      {dates.map((dStr) => {
+                        const dObj = new Date(`${dStr}T12:00:00`);
+                        const dayName = format(dObj, "E", { locale: uk });
+                        const fullDayName = format(dObj, "EEEE", { locale: uk }).toLowerCase();
+                        const dayNum = format(dObj, "d");
+                        const monthName = format(dObj, "MMM", { locale: uk });
+                        const isSelected = selectedDate === dStr;
+
+                        const serverDay = calendarDays[dStr];
+                        let isDayOff = daysOff.includes(dStr);
+                        if (serverDay) {
+                          isDayOff = !serverDay.working;
+                        } else if (selectedBarber && !isDayOff) {
+                          const barberData = barbers.find((b) => String(b.id) === String(selectedBarber));
+                          if (barberData?.days_off) {
+                            const bOff = barberData.days_off.toLowerCase().replace(/['ʼ’]/g, "");
+                            const checkDay = fullDayName.replace(/['ʼ’]/g, "");
+                            if (bOff.includes(dStr) || bOff.includes(checkDay)) isDayOff = true;
+                          }
+                        }
+
+                        const disabled = !selectedBarber || isDayOff;
+
+                        return (
+                          <button
+                            type="button"
+                            key={dStr}
+                            disabled={disabled}
+                            onClick={() => !disabled && setSelectedDate(dStr)}
+                            className={`date-card ${disabled ? "disabled" : ""} ${isSelected ? "selected" : ""}`}
+                          >
+                            <span className="date-card-month">{monthName}</span>
+                            <span className="date-card-num">{dayNum}</span>
+                            <span className="date-card-day">{dayName}</span>
+                            {selectedBarber && serverDay && (
+                              <span className="date-card-avail">
+                                {!serverDay.working
+                                  ? "вих"
+                                  : serverDay.freeCount > 0
+                                  ? `${serverDay.freeCount} вільн.`
+                                  : "зайнято"}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {selectedBarber && calendarLoaded && !anyWorkingDay && (
+                      <div className="slots-notice" style={{ marginTop: 12 }}>
+                        У майстра <strong>{chosenBarberObj?.name}</strong> на найближчі 14 днів немає відкритих робочих днів.
+                        Оберіть іншого майстра вище або звʼяжіться з нами.
                       </div>
                     )}
+                  </div>
 
-                    <button
-                      type="submit"
-                      className="btn-primary"
-                      style={{ marginTop: "8px" }}
-                      disabled={isSubmitting || !selectedBarber || !selectedDate || !selectedSlot}
-                    >
-                      {isSubmitting
-                        ? "ОБРОБКА…"
-                        : selectedSlot
-                        ? `ПІДТВЕРДИТИ ЗАПИС НА ${selectedSlot}`
-                        : "ОБЕРІТЬ МАЙСТРА, ДАТУ Й ЧАС"}
-                    </button>
-                  </form>
-                )}
+                  {/* ── 04. Час ── */}
+                  {selectedBarber && selectedDate && (
+                    <div className="input-group">
+                      <label className="input-label">04 · Вільні години</label>
+                      {loadingSlots ? (
+                        <div className="slots-notice">Завантажуємо вільний час…</div>
+                      ) : slotDayOff ? (
+                        <div className="slots-notice">Цього дня майстер не працює. Оберіть іншу дату.</div>
+                      ) : availableSlots.filter((s) => s.available).length === 0 ? (
+                        <div className="slots-notice">
+                          На {format(new Date(`${selectedDate}T12:00:00`), "d MMMM", { locale: uk })} усі години вже зайняті.
+                          Оберіть, будь ласка, іншу дату.
+                        </div>
+                      ) : (
+                        <div className="time-slots">
+                          {availableSlots.map((slot) => (
+                            <button
+                              type="button"
+                              key={slot.time}
+                              disabled={!slot.available}
+                              onClick={() => slot.available && setSelectedSlot(slot.time)}
+                              className={
+                                "time-slot " +
+                                (!slot.available ? "disabled " : "") +
+                                (selectedSlot === slot.time ? "selected" : "")
+                              }
+                            >
+                              {slot.time}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    className="btn-primary"
+                    style={{ marginTop: "8px", display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 10 }}
+                    disabled={!canBook}
+                  >
+                    {isSubmitting ? (
+                      "ОБРОБКА…"
+                    ) : selectedSlot ? (
+                      client?.verified ? (
+                        `ЗАПИСАТИСЬ НА ${selectedSlot} (1 КЛІК)`
+                      ) : (
+                        <>
+                          <IconTelegram size={17} />
+                          <span>ЗАПИСАТИСЬ НА {selectedSlot} ЧЕРЕЗ TELEGRAM</span>
+                        </>
+                      )
+                    ) : (
+                      "ОБЕРІТЬ ВІЛЬНИЙ ЧАС ВИЩЕ"
+                    )}
+                  </button>
+                </form>
               </div>
 
               {/* ── Права колонка: Живий талон + Активні записи ── */}
               <div className="bookings-sidebar">
-                {session && isVerified && (
-                  <div className="ticket-preview">
-                    <div className="ticket-preview-head">
-                      <span>{festiveEnabled ? "❄ Ваш талон" : "Ваш вибір"}</span>
-                      <span className="ticket-brand">ELEVEN</span>
+                <div className="ticket-preview">
+                  <div className="ticket-preview-head">
+                    <span>{festiveEnabled ? "❄ Ваш талон" : "Ваш вибір"}</span>
+                    <span className="ticket-brand">ELEVEN</span>
+                  </div>
+                  <div className="ticket-rows">
+                    <div className="ticket-row">
+                      <span>Майстер</span>
+                      <strong>{chosenBarberObj ? chosenBarberObj.name : "Не обрано"}</strong>
                     </div>
-                    <div className="ticket-rows">
-                      <div className="ticket-row">
-                        <span>Майстер</span>
-                        <strong>{chosenBarberObj ? chosenBarberObj.name : "Не обрано"}</strong>
-                      </div>
-                      <div className="ticket-row">
-                        <span>Послуга</span>
-                        <strong>{selectedService ? selectedService.name : "Не обрано"}</strong>
-                      </div>
-                      <div className="ticket-row">
-                        <span>Дата й час</span>
-                        <strong>
-                          {selectedDate
-                            ? `${format(new Date(`${selectedDate}T12:00:00`), "d MMM", { locale: uk })}${
-                                selectedSlot ? ` о ${selectedSlot}` : ""
-                              }`
-                            : "Не обрано"}
-                        </strong>
-                      </div>
-                      <div className="ticket-row ticket-row-total">
-                        <span>Вартість</span>
-                        <strong style={{ color: "var(--accent-strong)" }}>
-                          {selectedService?.price || "—"}
-                        </strong>
-                      </div>
+                    <div className="ticket-row">
+                      <span>Послуга</span>
+                      <strong>{formattedSelectedService || "Не обрано"}</strong>
+                    </div>
+                    <div className="ticket-row">
+                      <span>Дата й час</span>
+                      <strong>
+                        {selectedDate
+                          ? `${format(new Date(`${selectedDate}T12:00:00`), "d MMM", { locale: uk })}${
+                              selectedSlot ? ` о ${selectedSlot}` : ""
+                            }`
+                          : "Не обрано"}
+                      </strong>
+                    </div>
+                    <div className="ticket-row ticket-row-total">
+                      <span>Вартість</span>
+                      <strong style={{ color: "var(--accent-strong)" }}>
+                        {selectedService?.price || "—"}
+                      </strong>
                     </div>
                   </div>
-                )}
 
-                {session && (
-                  <div style={{ marginTop: isVerified ? "28px" : "0" }}>
+                  {canBook && (
+                    <button
+                      type="button"
+                      onClick={submitBooking}
+                      className="btn-primary"
+                      style={{
+                        width: "100%",
+                        marginTop: "16px",
+                        padding: "13px 16px",
+                        fontSize: "11px",
+                      }}
+                    >
+                      {client?.verified ? `ЗАПИСАТИСЬ НА ${selectedSlot}` : `ПІДТВЕРДИТИ НА ${selectedSlot}`}
+                    </button>
+                  )}
+                </div>
+
+                {client ? (
+                  <div style={{ marginTop: "28px" }}>
                     <h3>Ваші записи</h3>
                     {activeBookings.length === 0 ? (
-                      <p style={{ color: "var(--ink-soft)", fontSize: "14.5px" }}>
+                      <p style={{ color: "var(--ink-soft)", fontSize: "14px" }}>
                         У вас поки що немає активних записів.
                       </p>
                     ) : (
                       activeBookings.map((b, i) => (
-                        <div key={i} className="booking-item">
+                        <div key={b.id || i} className="booking-item">
                           <div className="booking-item-ticket">
                             ТАЛОН <span>#{b.id}</span>
                           </div>
@@ -759,7 +1025,7 @@ export default function Home() {
                           </div>
                           {b.serviceName && (
                             <div style={{ fontSize: "13px", color: "var(--ink-soft)", marginBottom: "14px" }}>
-                              {b.serviceName}
+                              {formatServiceTitle(b.serviceName)}
                               {b.servicePrice ? ` · ${b.servicePrice}` : ""}
                             </div>
                           )}
@@ -775,26 +1041,20 @@ export default function Home() {
                       ))
                     )}
                   </div>
-                )}
-
-                {!session && (
-                  <div className="ticket-preview">
-                    <div className="ticket-preview-head">
-                      <span>{festiveEnabled ? "✦ Святковий графік" : "Інформація"}</span>
-                      <span className="ticket-brand">ELEVEN</span>
-                    </div>
-                    <p style={{ color: "var(--ink-soft)", fontSize: "14px", lineHeight: 1.7 }}>
-                      Обирайте зручний день та улюбленого майстра онлайн. Перед візитом наш Telegram-бот дбайливо
-                      нагадає про запис та надішле маршрут на карті.
+                ) : (
+                  <div
+                    style={{
+                      marginTop: "20px",
+                      padding: "16px 18px",
+                      borderRadius: "var(--radius)",
+                      background: "rgba(255, 255, 255, 0.025)",
+                      border: "1px solid var(--line)",
+                    }}
+                  >
+                    <p style={{ color: "var(--ink-soft)", fontSize: "13.5px", lineHeight: 1.65, margin: 0 }}>
+                      <strong style={{ color: "var(--ink)" }}>Без реєстрації та паролів.</strong> Після вибору часу
+                      підтвердіть візит 1 кнопкою в Telegram — бот надішле талон і нагадає за 2 години до стрижки.
                     </p>
-                    <div style={{ marginTop: "16px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
-                      <Link href="/price" className="mini-btn" style={{ textDecoration: "none" }}>
-                        Прайс-лист →
-                      </Link>
-                      <Link href="/team" className="mini-btn" style={{ textDecoration: "none" }}>
-                        Команда →
-                      </Link>
-                    </div>
                   </div>
                 )}
               </div>
@@ -802,6 +1062,112 @@ export default function Home() {
           </div>
         </div>
       </section>
+
+      {/* ═══ МОБІЛЬНА ПЛАВАЮЧА ПАНЕЛЬ ЗАПИСУ ═══ */}
+      {canBook && !tgPending && cancelId === null && (
+        <div className="mobile-book-bar" role="region" aria-label="Швидке підтвердження запису">
+          <div className="mobile-book-bar-info">
+            <div className="mobile-book-bar-title">{formattedSelectedService || "Стрижка"}</div>
+            <div className="mobile-book-bar-meta">
+              {format(new Date(`${selectedDate}T12:00:00`), "d MMM", { locale: uk })} · {selectedSlot}
+              {selectedService?.price ? ` · ${selectedService.price}` : ""}
+            </div>
+          </div>
+          <button type="button" className="mobile-book-bar-btn" onClick={submitBooking} disabled={isSubmitting}>
+            {isSubmitting ? "…" : "Записатись →"}
+          </button>
+        </div>
+      )}
+
+      {/* ═══ НАТИВНИЙ <dialog> ПІДТВЕРДЖЕННЯ ЗАПИСУ В 1 КЛІК ЧЕРЕЗ TELEGRAM ═══ */}
+      <dialog
+        ref={tgDialogRef}
+        className="native-dialog"
+        aria-labelledby={tgTitleId}
+        {...({ closedby: "any" } as any)}
+      >
+        {tgPending && (
+          <div>
+            <div className="tg-dialog-head">
+              <div>
+                <h1 id={tgTitleId} className="modal-title" style={{ marginBottom: 4 }}>
+                  Підтвердіть запис
+                </h1>
+                <p style={{ color: "var(--ink-soft)", fontSize: "13.5px", lineHeight: 1.5, margin: 0 }}>
+                  Натисніть кнопку нижче та «Start» у Telegram — пристрій запамʼятається на 90 днів.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="tg-dialog-close"
+                onClick={() => tgDialogRef.current?.close()}
+                aria-label="Закрити вікно підтвердження"
+              >
+                <IconClose size={16} />
+              </button>
+            </div>
+
+            <div className="tg-summary-card">
+              <div className="tg-summary-row">
+                <span>Майстер</span>
+                <strong>{tgPending.barberName}</strong>
+              </div>
+              <div className="tg-summary-row">
+                <span>Послуга</span>
+                <strong>{formatServiceTitle(tgPending.serviceName)}</strong>
+              </div>
+              <div className="tg-summary-row">
+                <span>Дата й час</span>
+                <strong>
+                  {format(new Date(`${tgPending.date}T12:00:00`), "d MMMM", { locale: uk })} о {tgPending.timeSlot}
+                </strong>
+              </div>
+              {tgPending.servicePrice && (
+                <div className="tg-summary-row">
+                  <span>Вартість</span>
+                  <strong style={{ color: "var(--accent-strong)" }}>{tgPending.servicePrice}</strong>
+                </div>
+              )}
+            </div>
+
+            <a
+              href={tgPending.botUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-telegram"
+              autoFocus
+            >
+              <IconTelegram size={18} />
+              <span>Підтвердити в Telegram</span>
+            </a>
+
+            <div className={`tg-status-pill ${tgPending.status === "awaiting_phone" ? "waiting-phone" : ""}`}>
+              <span className="tg-pulse-dot" aria-hidden="true" />
+              <span>
+                {tgPending.status === "awaiting_phone"
+                  ? "Натисніть «📱 Надіслати номер телефону» в боті (потрібно лише 1 раз)"
+                  : "Очікуємо підтвердження у Telegram… Сторінка оновиться сама."}
+              </span>
+            </div>
+
+            {!session && (
+              <>
+                <div className="tg-alt-divider">або</div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    tgDialogRef.current?.close();
+                    signIn("google");
+                  }}
+                  className="btn-google-subtle"
+                >
+                  Увійти через Google
+                </button>
+              </>
+            )}
+          </div>
+        )}
+      </dialog>
 
       {/* ═══ НАТИВНИЙ <dialog> ПІДТВЕРДЖЕННЯ СКАСУВАННЯ ═══ */}
       <dialog

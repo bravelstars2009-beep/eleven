@@ -1,18 +1,18 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { notifyBookingCancelled } from '@/lib/notifications';
+import { getCurrentClient } from '@/lib/client-session';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(request: Request) {
   try {
-    const session = await getServerSession();
-    const customerEmail = session?.user?.email;
-    if (!customerEmail) {
+    const client = await getCurrentClient();
+    if (!client) {
       return NextResponse.json({ error: 'Необхідно увійти в акаунт' }, { status: 401 });
     }
+    const customerEmail = client.email;
 
     await ensureSchema();
     const body = await request.json();

@@ -18,6 +18,7 @@ import { upsertClient } from '@/lib/crm';
 import { branchOfBarber } from '@/lib/branches';
 import { salonNow } from '@/lib/clock';
 import { getServerSecret, safeTokenEqual } from '@/lib/secrets';
+import { formatUAH, parsePrice } from '@/lib/money';
 import {
   MONTHS_UK,
   formatHumanDateUK,
@@ -347,6 +348,245 @@ async function buildPhoneTimeView(barberId: string, date: string) {
       : `На цю дату немає вільних годин.`);
 
   return { text, keyboard };
+}
+
+/** Формує імʼя клієнта з даних Telegram. */
+function resolveTelegramClientName(from: any, contact?: any, fallback?: string | null): string {
+  const first = String(contact?.first_name || from?.first_name || '').trim();
+  const last = String(contact?.last_name || from?.last_name || '').trim();
+  const combined = `${first} ${last}`.trim();
+  return (combined || String(fallback || '').trim() || 'Клієнт').slice(0, 100);
+}
+
+/** Привʼязує Telegram-користувача за реальним номером телефону та повертає єдиний ідентифікатор клієнта. */
+async function upsertTelegramClientIdentity(params: {
+  chatId: string;
+  phone: string;
+  name: string;
+  username?: string | null;
+  preferredEmail?: string | null;
+}): Promise<{ email: string; name: string; phone: string }> {
+  const digits = normalizePhoneDigits(params.phone);
+  const formattedPhone = digits ? `+${digits}` : params.phone.trim();
+  const cleanUsername = normalizeUsername(params.username) || null;
+
+  // 1. Якщо цей telegramId уже прив'язаний — зберігаємо існуючий email (і всю історію візитів)
+  const existingTg = await db.query(
+    `SELECT email, phone FROM telegram_links WHERE telegramId = $1 LIMIT 1`,
+    [params.chatId]
+  );
+
+  let email: string;
+  if (existingTg.rows.length > 0) {
+    email = String(existingTg.rows[0].email);
+    await db.query(
+      `UPDATE telegram_links
+       SET phone = COALESCE(NULLIF($2, ''), phone),
+           username = COALESCE(NULLIF($3, ''), username)
+       WHERE telegramId = $1`,
+      [params.chatId, formattedPhone, cleanUsername]
+    );
+  } else {
+    // 2. Якщо клієнт був у Google-сесії без Telegram — прив'язуємо до його Google email (якщо не зайнятий)
+    let chosenEmail = digits.length >= 9 ? `${digits}@phone.local` : `tg-${params.chatId}@phone.local`;
+    if (params.preferredEmail && !params.preferredEmail.endsWith('@phone.local')) {
+      const taken = await db.query(`SELECT 1 FROM telegram_links WHERE lower(email) = lower($1) LIMIT 1`, [
+        params.preferredEmail,
+      ]);
+      if (!taken.rows.length) {
+        chosenEmail = params.preferredEmail;
+      }
+    }
+    email = chosenEmail;
+    await db.query(
+      `INSERT INTO telegram_links (email, telegramId, phone, username)
+       VALUES ($1, $2, $3, $4)
+       ON CONFLICT (email) DO UPDATE
+         SET telegramId = EXCLUDED.telegramId,
+             phone = COALESCE(NULLIF(EXCLUDED.phone, ''), telegram_links.phone),
+             username = COALESCE(NULLIF(EXCLUDED.username, ''), telegram_links.username)`,
+      [email, params.chatId, formattedPhone, cleanUsername]
+    );
+  }
+
+  await upsertClient(email, params.name, formattedPhone).catch(() => {});
+
+  // Якщо цей номер належить майстру — привʼязуємо і його картку
+  if (digits.length >= 9) {
+    await db
+      .query(
+        `UPDATE barbers SET telegram_id = $1,
+           telegram_username = COALESCE(NULLIF(telegram_username, ''), $2)
+         WHERE regexp_replace(COALESCE(telegram_phone, ''), '\\D', '', 'g') LIKE $3
+           AND (telegram_id IS NULL OR telegram_id = '')`,
+        [params.chatId, cleanUsername, `%${digits.slice(-9)}`]
+      )
+      .catch(() => {});
+  }
+
+  return { email, name: params.name, phone: formattedPhone };
+}
+
+/** Фіналізує тимчасову чернетку з сайту в реальний запис після підтвердження в Telegram. */
+async function finalizePendingBooking(
+  pending: any,
+  chatId: string,
+  from: any,
+  identity: { email: string; name: string; phone: string | null }
+) {
+  const actor = await resolveBotActor(chatId, from).catch(() => null);
+  const sendClientReply = async (text: string) => {
+    if (actor) {
+      await sendReplyKeyboard(chatId, text, staffReplyKeyboard(actor));
+    } else {
+      await sendMessageRemovingKeyboard(chatId, text);
+    }
+  };
+
+  // 1. Чорний список
+  const bl = await db.query(`SELECT blacklisted FROM clients WHERE lower(email) = lower($1)`, [identity.email]);
+  if (bl.rows[0]?.blacklisted) {
+    const errMsg = 'Онлайн-запис для вашого акаунта закрито. Зателефонуйте, будь ласка, адміністратору.';
+    await db.query(`UPDATE pending_bookings SET status = 'failed', error_message = $1 WHERE token = $2`, [
+      errMsg,
+      pending.token,
+    ]);
+    await sendClientReply(`⚠️ ${escapeHtml(errMsg)}`);
+    return;
+  }
+
+  // 2. Захист від спаму: максимум 1 активний запис на клієнта
+  const todayISO = salonNow().date;
+  const activeRes = await db.query(
+    `SELECT id, date, timeSlot, serviceName
+     FROM bookings
+     WHERE lower(customerEmail) = lower($1) AND status = 'active' AND date >= $2
+     ORDER BY date ASC, timeSlot ASC LIMIT 1`,
+    [identity.email, todayISO]
+  );
+  if (activeRes.rows.length > 0) {
+    const cur = activeRes.rows[0];
+    const errMsg = `У вас уже є активний запис (${cur.date} о ${cur.timeslot}). Спочатку скасуйте його нижче.`;
+    await db.query(
+      `UPDATE pending_bookings
+       SET status = 'failed',
+           error_message = $1,
+           telegram_id = $2,
+           customer_email = $3,
+           customer_name = $4,
+           customer_phone = $5
+       WHERE token = $6`,
+      [errMsg, chatId, identity.email, identity.name, identity.phone, pending.token]
+    );
+    await sendClientReply(
+      `⚠️ <b>У вас уже є активний запис #${cur.id}</b>\n\n` +
+        `📅 ${escapeHtml(formatHumanDateUK(cur.date))} о ${escapeHtml(cur.timeslot)}\n` +
+        `🪒 ${escapeHtml(cur.servicename || 'Візит')}\n\n` +
+        `Щоб обрати інший час, спочатку скасуйте поточний запис на сайті: ${SITE_URL}`
+    );
+    return;
+  }
+
+  // 3. Повторна перевірка слота на момент підтвердження
+  const duration = Math.max(15, Math.min(240, Number(pending.duration) || 60));
+  const dayState = await getBarberDayState(String(pending.barber_id), String(pending.date), duration, {
+    hidePastToday: true,
+  });
+  const slotCell = dayState.availableSlots.find((s) => s.time === pending.time_slot);
+  if (!dayState.working || !slotCell || !slotCell.available) {
+    const errMsg = 'Поки ви переходили в Telegram, цей час уже зайняли. Оберіть інший слот на сайті.';
+    await db.query(`UPDATE pending_bookings SET status = 'failed', error_message = $1 WHERE token = $2`, [
+      errMsg,
+      pending.token,
+    ]);
+    await sendClientReply(`⚠️ ${escapeHtml(errMsg)}\n\n${SITE_URL}`);
+    return;
+  }
+
+  // 4. Створюємо реальний запис
+  const endTimeStr = minsToTime(timeToMins(pending.time_slot) + duration);
+  const insertRes = await db.query(
+    `INSERT INTO bookings
+       (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status,
+        serviceId, serviceName, servicePrice, duration, endTime, source, guest_phone, branch_id)
+     VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, 'site', $12, $13)
+     RETURNING id`,
+    [
+      String(pending.barber_id),
+      String(pending.date),
+      String(pending.time_slot),
+      identity.name,
+      identity.email,
+      pending.ip_address || 'telegram',
+      pending.service_id || null,
+      pending.service_name || 'Стрижка',
+      pending.service_price || '',
+      duration,
+      endTimeStr,
+      identity.phone,
+      await branchOfBarber(String(pending.barber_id)),
+    ]
+  );
+
+  const bookingId = Number(insertRes.rows[0].id);
+
+  // Позначаємо чернетку підтвердженою — сайт підхопить це за ~1–2 с і видасть клієнту куку на 90 днів
+  await db.query(
+    `UPDATE pending_bookings
+     SET status = 'confirmed',
+         telegram_id = $1,
+         customer_email = $2,
+         customer_name = $3,
+         customer_phone = $4,
+         booking_id = $5
+     WHERE token = $6`,
+    [chatId, identity.email, identity.name, identity.phone, bookingId, pending.token]
+  );
+
+  await upsertClient(identity.email, identity.name, identity.phone || undefined).catch(() => {});
+
+  // Фіксуємо в notification_log, щоб підтвердження не дублювалося
+  await db
+    .query(`INSERT INTO notification_log (booking_id, kind) VALUES ($1, 'confirmation') ON CONFLICT DO NOTHING`, [
+      bookingId,
+    ])
+    .catch(() => {});
+
+  const { rows: addrRows } = await db.query(`SELECT value FROM site_settings WHERE key = 'address'`).catch(() => ({ rows: [] }));
+  const address = addrRows[0]?.value || '';
+  const priceNum = parsePrice(pending.service_price);
+  const priceLine = priceNum
+    ? `\n💰 Вартість: ${escapeHtml(formatUAH(priceNum))}`
+    : pending.service_price
+    ? `\n💰 Вартість: ${escapeHtml(pending.service_price)}`
+    : '';
+
+  await sendClientReply(
+    `✅ <b>Запис підтверджено! Талон #${bookingId}</b>\n\n` +
+      `✂️ Майстер: <b>${escapeHtml(dayState.barberName)}</b>\n` +
+      `🪒 Послуга: <b>${escapeHtml(pending.service_name || 'Стрижка')}</b>\n` +
+      `📅 Дата: <b>${escapeHtml(formatHumanDateUK(pending.date))}</b>\n` +
+      `🕒 Час: <b>${escapeHtml(pending.time_slot)} – ${escapeHtml(endTimeStr)}</b>` +
+      priceLine +
+      (address ? `\n📍 Адреса: ${escapeHtml(address)}` : '') +
+      `\n\nЗа дві години до візиту надішлемо нагадування. Поверніться на сайт — пристрій запамʼятано, наступний запис буде в 1 клік!`
+  );
+
+  // Миттєве сповіщення майстру та адмінам
+  notifyNewBooking(bookingId).catch((e) => console.error('TG staff notification failed:', e));
+
+  import('@/lib/push')
+    .then(({ sendPushToAdmins }) => {
+      sendPushToAdmins(
+        {
+          title: 'Новий запис',
+          body: `${identity.name} — ${pending.date} о ${pending.time_slot}. Послуга: ${pending.service_name || 'Стрижка'}`,
+          url: '/admin',
+        },
+        String(pending.barber_id)
+      );
+    })
+    .catch(() => {});
 }
 
 /** Зберігає запис по телефону, створений через Telegram-бота. */
@@ -790,7 +1030,7 @@ async function handleCallback(query: any) {
 
       if (action === 'cancel') {
         await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [bookingId]);
-        if (bk.status === 'active' && !String(bk.customeremail || '').endsWith('@phone.local')) {
+        if (bk.status === 'active' && bk.customeremail) {
           notifyClient(
             bk.customeremail,
             `<b>Ваш візит скасовано</b>\n\n${escapeHtml(bk.date)} о ${escapeHtml(bk.timeslot)}\n` +
@@ -843,7 +1083,7 @@ export async function POST(request: Request) {
     const from = message.from || {};
     const text = message.text ? message.text.trim() : '';
 
-    // ─── Крок 2 верифікації клієнта АБО автоприв'язка майстра за номером телефону ───
+    // ─── Крок 2 верифікації клієнта, 1-клік бронювання/входу АБО автоприв'язка майстра за номером ───
     if (message.contact) {
       const phone = String(message.contact.phone_number || '');
       const digits = normalizePhoneDigits(phone);
@@ -881,6 +1121,68 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true });
       }
 
+      // ─── 1-клік підтвердження чернетки бронювання після передачі контакту ───
+      const { rows: pendingBookingRows } = await db.query(
+        `SELECT * FROM pending_bookings
+         WHERE telegram_id = $1 AND status = 'awaiting_phone' AND expires_at > NOW()
+         ORDER BY created_at DESC LIMIT 1`,
+        [chatId]
+      );
+      if (pendingBookingRows.length > 0) {
+        const pb = pendingBookingRows[0];
+        const name = resolveTelegramClientName(from, message.contact, pb.customer_name);
+        const identity = await upsertTelegramClientIdentity({
+          chatId,
+          phone,
+          name,
+          username: from.username,
+          preferredEmail: pb.customer_email,
+        });
+        await finalizePendingBooking(pb, chatId, from, identity);
+        return NextResponse.json({ ok: true });
+      }
+
+      // ─── 1-клік вхід у профіль на сайті після передачі контакту ───
+      const { rows: pendingAuthRows } = await db.query(
+        `SELECT * FROM telegram_auth_tokens
+         WHERE telegram_id = $1 AND status = 'awaiting_phone' AND expires_at > NOW()
+         ORDER BY created_at DESC LIMIT 1`,
+        [chatId]
+      );
+      if (pendingAuthRows.length > 0) {
+        const authRow = pendingAuthRows[0];
+        const name = resolveTelegramClientName(from, message.contact, null);
+        const identity = await upsertTelegramClientIdentity({
+          chatId,
+          phone,
+          name,
+          username: from.username,
+        });
+        await db.query(
+          `UPDATE telegram_auth_tokens
+           SET status = 'confirmed',
+               customer_email = $1,
+               customer_name = $2,
+               customer_phone = $3
+           WHERE token = $4`,
+          [identity.email, identity.name, identity.phone, authRow.token]
+        );
+        const actor = await resolveBotActor(chatId, from).catch(() => null);
+        if (actor) {
+          await sendReplyKeyboard(
+            chatId,
+            `✅ <b>Вхід підтверджено!</b>\n\nПовертайтеся на сайт — ви вже увійшли в Eleven Barbershop.`,
+            staffReplyKeyboard(actor)
+          );
+        } else {
+          await sendMessageRemovingKeyboard(
+            chatId,
+            `✅ <b>Вхід підтверджено!</b>\n\nПовертайтеся на сайт — ваш акаунт запамʼятано на цьому пристрої на 90 днів.`
+          );
+        }
+        return NextResponse.json({ ok: true });
+      }
+
       // Не було клієнтської верифікації — перевіряємо, чи це майстер поділився контактом
       if (digits.length >= 9) {
         const { rows: matchedBarbers } = await db.query(
@@ -907,7 +1209,7 @@ export async function POST(request: Request) {
 
       await sendMessageRemovingKeyboard(
         chatId,
-        'Номер отримано, але активної верифікації не знайдено. Почніть підтвердження на сайті або попросіть адміністратора надіслати посилання для майстра.'
+        'Номер отримано, але активного запиту не знайдено. Оберіть послугу й час на сайті, щоб записатися: ' + SITE_URL
       );
       return NextResponse.json({ ok: true });
     }
@@ -941,6 +1243,130 @@ export async function POST(request: Request) {
         const view = await buildDayView(actor, String(barber.id), salonNow().date);
         await sendMessage(chatId, view.text, view.keyboard);
       }
+      return NextResponse.json({ ok: true });
+    }
+
+    // ─── Швидке підтвердження бронювання в 1 клік: /start book_<token> ───
+    if (text.startsWith('/start book_')) {
+      const token = text.replace('/start book_', '').trim();
+      await db.query(`DELETE FROM pending_bookings WHERE expires_at < NOW()`).catch(() => {});
+
+      const { rows: pbRows } = await db.query(
+        `SELECT * FROM pending_bookings
+         WHERE token = $1 AND status IN ('pending', 'awaiting_phone') AND expires_at > NOW()`,
+        [token]
+      );
+      if (!pbRows.length) {
+        await sendMessage(
+          chatId,
+          `⏳ Час підтвердження цього запису минув (15 хв).\n\nПоверніться на сайт і оберіть час ще раз: ${SITE_URL}`
+        );
+        return NextResponse.json({ ok: true });
+      }
+      const pb = pbRows[0];
+
+      // Перевіряємо, чи ми вже знаємо цей Telegram + номер телефону
+      const existingLink = await db.query(
+        `SELECT tl.email, tl.phone, c.name AS client_name
+         FROM telegram_links tl
+         LEFT JOIN clients c ON lower(c.email) = lower(tl.email)
+         WHERE tl.telegramId = $1
+         LIMIT 1`,
+        [chatId]
+      );
+
+      if (existingLink.rows.length > 0 && existingLink.rows[0].phone) {
+        const link = existingLink.rows[0];
+        const cleanUname = normalizeUsername(from.username);
+        if (cleanUname) {
+          await db
+            .query(`UPDATE telegram_links SET username = $1 WHERE telegramId = $2`, [cleanUname, chatId])
+            .catch(() => {});
+        }
+        const name = resolveTelegramClientName(from, null, link.client_name || pb.customer_name);
+        await finalizePendingBooking(pb, chatId, from, {
+          email: String(link.email),
+          name,
+          phone: String(link.phone),
+        });
+        return NextResponse.json({ ok: true });
+      }
+
+      // Новий клієнт (або ще без номера) — просимо 1 раз натиснути кнопку контакту
+      await db.query(
+        `UPDATE pending_bookings SET status = 'awaiting_phone', telegram_id = $1 WHERE token = $2`,
+        [chatId, token]
+      );
+      const { rows: brRows } = await db.query(`SELECT name FROM barbers WHERE id::text = $1`, [String(pb.barber_id)]);
+      const barberName = brRows[0]?.name || 'Майстер';
+
+      await sendContactKeyboard(
+        chatId,
+        `💈 <b>Підтвердження візиту в Eleven Barbershop</b>\n\n` +
+          `✂️ Майстер: <b>${escapeHtml(barberName)}</b>\n` +
+          `🪒 Послуга: <b>${escapeHtml(pb.service_name || 'Стрижка')}</b>` +
+          (pb.service_price ? ` (${escapeHtml(pb.service_price)})` : '') +
+          `\n📅 Дата: <b>${escapeHtml(formatHumanDateUK(pb.date))}</b> о <b>${escapeHtml(pb.time_slot)}</b>\n\n` +
+          `Натисніть кнопку <b>«📱 Надіслати номер телефону»</b> нижче — це потрібно лише 1 раз для захисту від спаму. Одразу після цього запис буде підтверджено!`
+      );
+      return NextResponse.json({ ok: true });
+    }
+
+    // ─── Швидкий вхід на сайт через Telegram: /start login_<token> ───
+    if (text.startsWith('/start login_')) {
+      const token = text.replace('/start login_', '').trim();
+      await db.query(`DELETE FROM telegram_auth_tokens WHERE expires_at < NOW()`).catch(() => {});
+
+      const { rows: authRows } = await db.query(
+        `SELECT * FROM telegram_auth_tokens
+         WHERE token = $1 AND status IN ('pending', 'awaiting_phone') AND expires_at > NOW()`,
+        [token]
+      );
+      if (!authRows.length) {
+        await sendMessage(
+          chatId,
+          `⏳ Посилання для входу застаріло. Натисніть «Увійти» на сайті ще раз: ${SITE_URL}`
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      const existingLink = await db.query(
+        `SELECT tl.email, tl.phone, c.name AS client_name
+         FROM telegram_links tl
+         LEFT JOIN clients c ON lower(c.email) = lower(tl.email)
+         WHERE tl.telegramId = $1
+         LIMIT 1`,
+        [chatId]
+      );
+
+      if (existingLink.rows.length > 0 && existingLink.rows[0].phone) {
+        const link = existingLink.rows[0];
+        const name = resolveTelegramClientName(from, null, link.client_name);
+        await db.query(
+          `UPDATE telegram_auth_tokens
+           SET status = 'confirmed',
+               telegram_id = $1,
+               customer_email = $2,
+               customer_name = $3,
+               customer_phone = $4
+           WHERE token = $5`,
+          [chatId, String(link.email), name, String(link.phone), token]
+        );
+        await sendMessage(
+          chatId,
+          `✅ <b>Вхід на сайт підтверджено!</b>\n\nПовертайтеся в браузер — ваш профіль Eleven Barbershop уже відкрито.`
+        );
+        return NextResponse.json({ ok: true });
+      }
+
+      await db.query(
+        `UPDATE telegram_auth_tokens SET status = 'awaiting_phone', telegram_id = $1 WHERE token = $2`,
+        [chatId, token]
+      );
+      await sendContactKeyboard(
+        chatId,
+        `🔐 <b>Вхід в Eleven Barbershop</b>\n\nНатисніть кнопку <b>«📱 Надіслати номер телефону»</b> нижче, щоб увійти (потрібно лише 1 раз):`
+      );
       return NextResponse.json({ ok: true });
     }
 
@@ -1063,10 +1489,10 @@ export async function POST(request: Request) {
       const { rows } = await db.query(
         `SELECT b.date, b.timeSlot, b.serviceName, b.id, br.name AS barber_name
          FROM bookings b LEFT JOIN barbers br ON br.id::text = b.barberId
-         WHERE b.customerEmail = $1 AND b.status = 'active'
-           AND b.date >= to_char(CURRENT_DATE, 'YYYY-MM-DD')
+         WHERE lower(b.customerEmail) = lower($1) AND b.status = 'active'
+           AND b.date >= $2
          ORDER BY b.date ASC, b.timeSlot ASC LIMIT 5`,
-        [link.rows[0].email]
+        [link.rows[0].email, salonNow().date]
       );
 
       if (!rows.length) {

@@ -1,13 +1,12 @@
 import { NextResponse } from 'next/server';
-import { getServerSession } from 'next-auth/next';
 import db from '@/lib/db';
-import { addDays, format, isBefore, startOfToday, parse } from 'date-fns';
 import { ensureSchema } from '@/lib/schema';
 import { upsertClient } from '@/lib/crm';
 import { sendBookingConfirmation, notifyNewBooking } from '@/lib/notifications';
 import { branchOfBarber } from '@/lib/branches';
 import { getBarberDayState, normalizeSlotTime, shiftDateISO } from '@/lib/slots';
 import { salonNow } from '@/lib/clock';
+import { getCurrentClient } from '@/lib/client-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -56,16 +55,15 @@ export async function GET(request: Request) {
   }
 
   if (action === 'user_bookings') {
-    const session = await getServerSession();
-    const email = session?.user?.email;
-    if (!email) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const client = await getCurrentClient();
+    if (!client) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
     const { rows } = await db.query(
       `SELECT id, barberId, date, timeSlot, serviceName, servicePrice, duration
        FROM bookings
        WHERE lower(customerEmail) = lower($1) AND status = 'active'
        ORDER BY date ASC, timeSlot ASC`,
-      [email]
+      [client.email]
     );
 
     const bookings = rows.map((r) => ({
@@ -86,13 +84,16 @@ export async function GET(request: Request) {
 
 export async function POST(request: Request) {
   try {
-    // Авторизація обовʼязкова: email та імʼя беремо виключно із серверної сесії
-    const session = await getServerSession();
-    const customerEmail = session?.user?.email;
-    if (!customerEmail) {
-      return NextResponse.json({ error: 'Будь ласка, увійдіть через Google.' }, { status: 401 });
+    // Авторизація обовʼязкова: підтримує і Telegram-сесію (HttpOnly кука), і Google-сесію
+    const client = await getCurrentClient();
+    if (!client) {
+      return NextResponse.json({ error: 'Підтвердіть запис через Telegram.' }, { status: 401 });
     }
-    const customerName = String(session.user?.name || 'Клієнт').trim().slice(0, 100);
+    if (!client.verified) {
+      return NextResponse.json({ error: 'Будь ласка, підтвердіть номер у Telegram.' }, { status: 403 });
+    }
+    const customerEmail = client.email;
+    const customerName = String(client.name || 'Клієнт').trim().slice(0, 100);
 
     const body = await request.json();
     const barberId = String(body?.barberId || '').trim();
@@ -105,23 +106,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Оберіть майстра, дату та коректний час.' }, { status: 400 });
     }
 
-    const targetDate = parse(date, 'yyyy-MM-dd', new Date());
-    const today = startOfToday();
-    const maxDate = addDays(today, 14);
+    const todayISO = salonNow().date;
+    const maxDateISO = shiftDateISO(todayISO, 14);
 
-    if (isBefore(targetDate, today)) {
+    if (date < todayISO) {
       return NextResponse.json({ error: 'Неможливо записатися на минулу дату' }, { status: 400 });
     }
-    if (targetDate > maxDate) {
+    if (date > maxDateISO) {
       return NextResponse.json({ error: 'Запис відкрито лише на 14 днів уперед' }, { status: 400 });
-    }
-
-    const tgCheck = await db.query(
-      `SELECT telegramId, phone FROM telegram_links WHERE lower(email) = lower($1)`,
-      [customerEmail]
-    );
-    if (tgCheck.rows.length === 0) {
-      return NextResponse.json({ error: 'Будь ласка, підтвердіть акаунт через Telegram.' }, { status: 403 });
     }
 
     await ensureSchema();
@@ -136,7 +128,7 @@ export async function POST(request: Request) {
 
     const activeBookingsRes = await db.query(
       `SELECT count(*) as count FROM bookings WHERE lower(customerEmail) = lower($1) AND status = 'active' AND date >= $2`,
-      [customerEmail, format(today, 'yyyy-MM-dd')]
+      [customerEmail, todayISO]
     );
 
     if (parseInt(activeBookingsRes.rows[0].count, 10) >= 1) {
@@ -182,7 +174,7 @@ export async function POST(request: Request) {
 
     const ipCheckRes = await db.query(
       `SELECT count(*) as count FROM bookings WHERE ipAddress = $1 AND status = 'active' AND date >= $2`,
-      [ipAddress, format(today, 'yyyy-MM-dd')]
+      [ipAddress, todayISO]
     );
 
     if (ipAddress !== 'unknown' && parseInt(ipCheckRes.rows[0].count, 10) >= 5) {
@@ -199,8 +191,8 @@ export async function POST(request: Request) {
     const endTimeStr = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
 
     const insertRes = await db.query(
-      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, branch_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12) RETURNING id`,
+      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, guest_phone, branch_id)
+       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
       [
         barberId,
         date,
@@ -213,13 +205,14 @@ export async function POST(request: Request) {
         servicePrice,
         dur,
         endTimeStr,
+        client.phone || null,
         await branchOfBarber(barberId),
       ]
     );
 
     const bookingId = insertRes.rows[0].id;
 
-    await upsertClient(customerEmail, customerName, tgCheck.rows[0]?.phone).catch((e) =>
+    await upsertClient(customerEmail, customerName, client.phone || undefined).catch((e) =>
       console.error('CRM upsert failed:', e)
     );
 

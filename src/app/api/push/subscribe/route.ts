@@ -1,22 +1,23 @@
 import { NextResponse } from "next/server";
 import pool from "@/lib/db";
-import { getServerSession } from "next-auth/next";
 import { isAdminEmail } from "@/lib/auth";
+import { getCurrentClient } from "@/lib/client-session";
 
 export async function POST(req: Request) {
   try {
-    const session = await getServerSession();
-    const userId = session?.user?.email;
-    if (!userId) {
+    const client = await getCurrentClient();
+    if (!client) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const userId = client.email;
 
     const body = await req.json();
     const { subscription, role } = body;
 
     // Роль 'admin' дає доступ до сповіщень з даними всіх клієнтів,
-    // тому вона визначається виключно серверною сесією.
-    const finalRole = role === "admin" && isAdminEmail(userId) ? "admin" : "client";
+    // тому вона визначається виключно серверною Google-сесією адміна.
+    const finalRole =
+      role === "admin" && client.authType === "google" && isAdminEmail(userId) ? "admin" : "client";
 
     if (!subscription?.endpoint || !subscription?.keys?.p256dh || !subscription?.keys?.auth) {
       return NextResponse.json({ error: "Invalid subscription" }, { status: 400 });
@@ -42,11 +43,11 @@ export async function POST(req: Request) {
 
 export async function DELETE(req: Request) {
   try {
-    const session = await getServerSession();
-    const userId = session?.user?.email;
-    if (!userId) {
+    const client = await getCurrentClient();
+    if (!client) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
+    const userId = client.email;
 
     const body = await req.json();
     const { endpoint } = body;

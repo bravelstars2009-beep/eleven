@@ -1,15 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getServerSession } from "next-auth/next";
 import pool from "@/lib/db";
 import sharp from "sharp";
+import { getCurrentClient } from "@/lib/client-session";
 
 const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 МБ
 const ALLOWED_MIME = new Set(["image/jpeg", "image/png", "image/webp", "image/avif", "image/gif"]);
 
 export async function POST(req: NextRequest) {
   try {
-    const session = await getServerSession();
-    if (!session || !session.user?.email) {
+    const client = await getCurrentClient();
+    if (!client) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
       `INSERT INTO user_profiles (email, avatar_base64)
        VALUES ($1, $2)
        ON CONFLICT (email) DO UPDATE SET avatar_base64 = EXCLUDED.avatar_base64`,
-      [session.user.email, base64Image]
+      [client.email, base64Image]
     );
 
     return NextResponse.json({ success: true, avatarUrl: base64Image });
@@ -51,14 +51,14 @@ export async function POST(req: NextRequest) {
 
 export async function GET() {
   try {
-    const session = await getServerSession();
-    if (!session || !session.user?.email) {
+    const client = await getCurrentClient();
+    if (!client) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
 
     const result = await pool.query(
       `SELECT avatar_base64 FROM user_profiles WHERE email = $1`,
-      [session.user.email]
+      [client.email]
     );
 
     if (result.rows.length > 0) {
