@@ -238,6 +238,8 @@ export function AiChatTab({
     };
   }, [cleanupAudioResources]);
 
+  const GENERIC_AI_ERR = 'Eleven AI тимчасово недоступний. Будь ласка, попередьте @MitsuSane.';
+
   const loadChat = useCallback(async (convId?: number | null) => {
     setLoading(true);
     setError(null);
@@ -246,7 +248,7 @@ export function AiChatTab({
       const res = await fetch(`/api/admin/ai${qs}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Не вдалося завантажити чат');
+        setError(data.error || GENERIC_AI_ERR);
         return;
       }
       setConfigured(Boolean(data.config?.configured));
@@ -255,7 +257,7 @@ export function AiChatTab({
       setActiveId(data.activeConversationId ?? null);
       setMessages(data.messages || []);
     } catch {
-      setError('Помилка мережі при завантаженні історії чату.');
+      setError(GENERIC_AI_ERR);
     } finally {
       setLoading(false);
     }
@@ -269,7 +271,7 @@ export function AiChatTab({
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          setError(data.error || 'Не вдалося завантажити чат');
+          setError(data.error || GENERIC_AI_ERR);
           return;
         }
         setConfigured(Boolean(data.config?.configured));
@@ -278,7 +280,7 @@ export function AiChatTab({
         setActiveId(data.activeConversationId ?? null);
         setMessages(data.messages || []);
       } catch {
-        if (!cancelled) setError('Помилка мережі при завантаженні історії чату.');
+        if (!cancelled) setError(GENERIC_AI_ERR);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -381,7 +383,7 @@ export function AiChatTab({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Не вдалося виконати запит.');
+        setError(data.error || GENERIC_AI_ERR);
         setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
         setInput(text);
         return;
@@ -400,7 +402,7 @@ export function AiChatTab({
         onMutated?.();
       }
     } catch {
-      setError('Немає звʼязку із сервером. Спробуйте ще раз.');
+      setError(GENERIC_AI_ERR);
       setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
       setInput(text);
     } finally {
@@ -436,7 +438,7 @@ export function AiChatTab({
       });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Не вдалося обробити підтвердження');
+        setError(data.error || GENERIC_AI_ERR);
         return;
       }
       if (Array.isArray(data.messages) && data.messages.length > 0) {
@@ -449,7 +451,7 @@ export function AiChatTab({
         onMutated?.();
       }
     } catch {
-      setError('Помилка мережі при підтвердженні.');
+      setError(GENERIC_AI_ERR);
     } finally {
       setConfirmingToken(null);
     }
@@ -568,14 +570,14 @@ export function AiChatTab({
             });
             const data = await res.json();
             if (!res.ok) {
-              setError(data.error || 'Не вдалося розпізнати голос.');
+              setError(data.error || GENERIC_AI_ERR);
               return;
             }
             if (data.text) {
               appendTranscript(String(data.text));
             }
           } catch {
-            setError('Помилка мережі при розпізнаванні голосу.');
+            setError(GENERIC_AI_ERR);
           } finally {
             setVoiceState('idle');
           }
@@ -849,7 +851,23 @@ export function AiChatTab({
           <div className="ai-banner-warn" role="alert">
             <IconAlert size={16} />
             <div style={{ flex: 1 }}>
-              <strong>Eleven AI ще не підключений.</strong> Додайте ключ доступу в «Налаштування» → «Eleven AI».
+              <strong>Eleven AI тимчасово недоступний.</strong>{' '}
+              {onOpenSettings ? (
+                'Перевірте налаштування підключення.'
+              ) : (
+                <>
+                  Будь ласка, попередьте{' '}
+                  <a
+                    href="https://t.me/MitsuSane"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ai-support-link"
+                  >
+                    @MitsuSane
+                  </a>
+                  .
+                </>
+              )}
             </div>
             {onOpenSettings && (
               <button type="button" className="mini-btn active" onClick={onOpenSettings}>
@@ -994,23 +1012,21 @@ export function AiChatTab({
         {error && (
           <div className="ai-error-bar" role="alert">
             <span>
-              {(error.includes('@MitsuSane') ? error : `${error.replace(/\.$/, '')}. Будь ласка, попередьте @MitsuSane.`)
-                .split(/(@MitsuSane)/g)
-                .map((part, i) =>
-                  part === '@MitsuSane' ? (
-                    <a
-                      key={i}
-                      href="https://t.me/MitsuSane"
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ai-support-link"
-                    >
-                      @MitsuSane
-                    </a>
-                  ) : (
-                    <Fragment key={i}>{part}</Fragment>
-                  )
-                )}
+              {error.split(/(@MitsuSane)/g).map((part, i) =>
+                part === '@MitsuSane' ? (
+                  <a
+                    key={i}
+                    href="https://t.me/MitsuSane"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="ai-support-link"
+                  >
+                    @MitsuSane
+                  </a>
+                ) : (
+                  <Fragment key={i}>{part}</Fragment>
+                )
+              )}
             </span>
             <button type="button" onClick={() => setError(null)} aria-label="Закрити помилку">
               <IconClose size={14} />

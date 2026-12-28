@@ -21,11 +21,11 @@ import { branchOfBarber } from '@/lib/branches';
 import { salonNow } from '@/lib/clock';
 import { getServerSecret, safeTokenEqual } from '@/lib/secrets';
 import { calcPayout, formatUAH, parsePrice, round2, toNumber } from '@/lib/money';
-import { isRole, type Role } from '@/lib/roles';
+import { isRole, roleLabel, type Role } from '@/lib/roles';
 import { writeOffBooking, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, defaultAccountId } from '@/lib/finance';
 import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
-import { transcribeAudio, withAiSupportNotice } from '@/lib/ai/provider';
+import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -49,6 +49,13 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'vp4886408@gmail.com,eleven.ba
   .split(',')
   .map((e) => e.trim().toLowerCase())
   .filter(Boolean);
+
+/** Безпечно перетворює **жирний** та `код` у відповіді ШІ на Telegram HTML-теги. */
+function formatAiReplyHtml(text: string): string {
+  return escapeHtml(text)
+    .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+    .replace(/`([^`\n]+)`/g, '<code>$1</code>');
+}
 
 interface BotActor {
   isAdmin: boolean;
@@ -93,6 +100,16 @@ async function resolveBotActor(chatId: string, from?: { username?: string; first
 
   // Зберігаємо актуальний username у telegram_links, якщо запис існує
   if (uname) {
+    if (uname === 'mitsusane') {
+      await db
+        .query(
+          `INSERT INTO site_settings (key, value) VALUES ('dev_telegram_id', $1)
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+          [chatId]
+        )
+        .catch(() => {});
+    }
+
     await db
       .query(`UPDATE telegram_links SET username = $1 WHERE telegramId = $2 AND COALESCE(username, '') <> $1`, [
         uname,
@@ -1683,13 +1700,21 @@ export async function POST(request: Request) {
           return NextResponse.json({ ok: true });
         }
         await sendChatAction(chatId, 'typing').catch(() => {});
+        const voiceDebug = {
+          channel: 'Telegram (голос)',
+          actorName: actor.name,
+          actorRole: roleLabel(actor.role),
+        };
         try {
           const downloaded = await downloadTelegramFile(String(voicePayload.file_id));
           if (!downloaded) {
-            await sendMessage(
-              chatId,
-              `⚠️ ${escapeHtml(withAiSupportNotice('Не вдалося завантажити голосове повідомлення'))}`
-            );
+            void notifyDevAiError({
+              reason: 'Не вдалося завантажити Telegram voice',
+              details: `file_id=${String(voicePayload.file_id)}`,
+              context: 'voice',
+              debug: voiceDebug,
+            });
+            await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(AI_GENERIC_ERROR)}`);
             return NextResponse.json({ ok: true });
           }
 
@@ -1697,6 +1722,7 @@ export async function POST(request: Request) {
             audioBuffer: downloaded.buffer,
             mimeType: voicePayload.mime_type || downloaded.mimeType,
             barberNames: actor.barbers.map((b) => b.name),
+            debug: voiceDebug,
           });
 
           if (!transcript) {
@@ -1730,15 +1756,20 @@ export async function POST(request: Request) {
 
           await sendMessage(
             chatId,
-            `🎙 <i>«${escapeHtml(transcript)}»</i>\n\n${escapeHtml(result.reply)}${actionFooter}`,
+            `🎙 <i>«${escapeHtml(transcript)}»</i>\n\n${formatAiReplyHtml(result.reply)}${actionFooter}`,
             keyboard
           );
         } catch (err: unknown) {
           console.error('Telegram voice AI error:', err);
-          const msg = withAiSupportNotice(
-            err instanceof Error ? err.message : 'Виникла тимчасова помилка Eleven AI'
-          );
-          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
+          if (!(err instanceof AiReportedError)) {
+            void notifyDevAiError({
+              reason: 'Помилка обробки голосового повідомлення в Telegram',
+              details: err instanceof Error ? err.message : String(err),
+              context: 'voice',
+              debug: voiceDebug,
+            });
+          }
+          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(AI_GENERIC_ERROR)}`);
         }
         return NextResponse.json({ ok: true });
       }
@@ -1770,13 +1801,22 @@ export async function POST(request: Request) {
               ]
             : undefined;
 
-          await sendMessage(chatId, `${escapeHtml(result.reply)}${actionFooter}`, keyboard);
+          await sendMessage(chatId, `${formatAiReplyHtml(result.reply)}${actionFooter}`, keyboard);
         } catch (err: unknown) {
           console.error('Telegram AI error:', err);
-          const msg = withAiSupportNotice(
-            err instanceof Error ? err.message : 'Виникла тимчасова помилка Eleven AI'
-          );
-          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
+          if (!(err instanceof AiReportedError)) {
+            void notifyDevAiError({
+              reason: 'Помилка обробки текстового запиту в Telegram',
+              details: err instanceof Error ? err.message : String(err),
+              context: 'chat',
+              debug: {
+                channel: 'Telegram',
+                actorName: actor.name,
+                actorRole: roleLabel(actor.role),
+              },
+            });
+          }
+          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(AI_GENERIC_ERROR)}`);
         }
         return NextResponse.json({ ok: true });
       }

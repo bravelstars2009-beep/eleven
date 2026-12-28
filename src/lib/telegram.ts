@@ -296,3 +296,75 @@ export async function sendOnce(bookingId: number | null, kind: string, send: () 
 }
 
 export const BOT_USERNAME = process.env.TELEGRAM_BOT_USERNAME || 'ElevenSupportsBot';
+
+const DEV_USERNAME = 'mitsusane';
+const devAlertThrottle = new Map<string, number>();
+
+/**
+ * Знаходить chat_id ВИКЛЮЧНО розробника @MitsuSane (нікому іншому не повертає).
+ */
+async function resolveDeveloperChatId(): Promise<string | null> {
+  const envId = String(process.env.DEV_TELEGRAM_ID || '').trim();
+  if (/^\d{5,}$/.test(envId)) return envId;
+
+  const { rows: settingRows } = await pool
+    .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'dev_telegram_id' LIMIT 1`)
+    .catch(() => ({ rows: [] as { value: string }[] }));
+  const fromSetting = String(settingRows[0]?.value || '').trim();
+  if (/^\d{5,}$/.test(fromSetting)) return fromSetting;
+
+  const { rows: linkRows } = await pool
+    .query<{ telegramid: string }>(
+      `SELECT telegramId FROM telegram_links
+       WHERE lower(replace(COALESCE(username, ''), '@', '')) = $1
+       ORDER BY linkedAt DESC LIMIT 1`,
+      [DEV_USERNAME]
+    )
+    .catch(() => ({ rows: [] as { telegramid: string }[] }));
+  if (linkRows[0]?.telegramid && /^\d{5,}$/.test(String(linkRows[0].telegramid))) {
+    return String(linkRows[0].telegramid);
+  }
+
+  const { rows: barberRows } = await pool
+    .query<{ telegram_id: string }>(
+      `SELECT telegram_id FROM barbers
+       WHERE lower(replace(COALESCE(telegram_username, ''), '@', '')) = $1
+         AND telegram_id IS NOT NULL AND telegram_id <> ''
+       LIMIT 1`,
+      [DEV_USERNAME]
+    )
+    .catch(() => ({ rows: [] as { telegram_id: string }[] }));
+  if (barberRows[0]?.telegram_id && /^\d{5,}$/.test(String(barberRows[0].telegram_id))) {
+    return String(barberRows[0].telegram_id);
+  }
+
+  return null;
+}
+
+/**
+ * Надсилає приватний технічний звіт ВИКЛЮЧНО у Telegram @MitsuSane (із захистом від спаму).
+ * Нікому іншому (іншим адмінам чи майстрам) повідомлення не надсилається.
+ */
+export async function notifyDeveloperOnly(text: string, dedupeKey?: string): Promise<boolean> {
+  try {
+    if (dedupeKey) {
+      const now = Date.now();
+      const prev = devAlertThrottle.get(dedupeKey) || 0;
+      if (now - prev < 45_000) return false;
+      devAlertThrottle.set(dedupeKey, now);
+      if (devAlertThrottle.size > 100) {
+        const oldest = devAlertThrottle.keys().next().value;
+        if (oldest) devAlertThrottle.delete(oldest);
+      }
+    }
+
+    const devChatId = await resolveDeveloperChatId();
+    if (!devChatId) return false;
+
+    const res = await sendMessage(devChatId, text);
+    return Boolean(res?.ok);
+  } catch (err) {
+    console.error('notifyDeveloperOnly error:', err);
+    return false;
+  }
+}

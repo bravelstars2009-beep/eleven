@@ -1,7 +1,22 @@
 import pool from '@/lib/db';
 import { getServerSecret, getServerSecretStatus } from '@/lib/secrets';
+import { escapeHtml, notifyDeveloperOnly } from '@/lib/telegram';
 
 export type AiProviderKind = 'gemini' | 'openai';
+
+export interface AiDebugContext {
+  channel?: string;
+  actorName?: string;
+  actorRole?: string;
+}
+
+export class AiReportedError extends Error {
+  readonly reported = true;
+  constructor(message = AI_GENERIC_ERROR) {
+    super(message);
+    this.name = 'AiReportedError';
+  }
+}
 
 export interface AiRuntimeConfig {
   provider: AiProviderKind;
@@ -86,34 +101,79 @@ export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const AI_SUPPORT_HANDLE = '@MitsuSane';
+export const AI_GENERIC_ERROR = `Eleven AI тимчасово недоступний. Будь ласка, попередьте ${AI_SUPPORT_HANDLE}.`;
 
-/** Гарантує, що будь-яке повідомлення про помилку чи ліміт ШІ містить контакт розробника для попередження. */
-export function withAiSupportNotice(message: string): string {
-  const clean = String(message || 'Виникла тимчасова помилка Eleven AI.').trim();
-  if (clean.includes(AI_SUPPORT_HANDLE)) return clean;
-  const punctuated = /[.!?]$/.test(clean) ? clean : `${clean}.`;
-  return `${punctuated} Будь ласка, попередьте ${AI_SUPPORT_HANDLE}.`;
+/** Повертає єдине загальне повідомлення без технічних деталей (ліміти, ключі, HTTP-коди). */
+export function withAiSupportNotice(_message?: string): string {
+  void _message;
+  return AI_GENERIC_ERROR;
 }
 
-function formatUpstreamAiError(status: number, rawMessage?: string, context: 'chat' | 'voice' = 'chat'): string {
-  const low = String(rawMessage || '').toLowerCase();
-  const isLimit =
-    status === 429 ||
-    low.includes('quota') ||
-    low.includes('rate limit') ||
-    low.includes('resource_exhausted') ||
-    low.includes('limit');
+/**
+ * Надсилає детальний технічний звіт ВИКЛЮЧНО розробнику @MitsuSane в Telegram.
+ * Іншим адмінам/майстрам/клієнтам ця інформація ніколи не показується.
+ */
+export async function notifyDevAiError(params: {
+  reason: string;
+  details?: string;
+  status?: number;
+  provider?: string;
+  model?: string;
+  context?: 'chat' | 'voice' | 'config';
+  debug?: AiDebugContext;
+}): Promise<void> {
+  const kind =
+    params.status === 429 || /quota|rate limit|resource_exhausted|limit/i.test(params.details || '')
+      ? 'Ліміт запитів / квота'
+      : params.status === 401 || params.status === 403
+        ? 'Ключ відхилено / немає доступу'
+        : params.reason;
 
-  if (isLimit) {
-    return withAiSupportNotice('Досягнуто ліміт запитів Eleven AI');
+  const lines = [
+    `🛠 <b>Eleven AI · Приватний звіт</b>`,
+    ``,
+    `• <b>Подія:</b> ${escapeHtml(kind)}${params.status ? ` (HTTP ${params.status})` : ''}`,
+    `• <b>Операція:</b> ${params.context === 'voice' ? 'Голосове розпізнавання' : params.context === 'config' ? 'Перевірка підключення' : 'Чат / інструменти'}`,
+  ];
+
+  if (params.debug?.channel || params.debug?.actorName) {
+    const who = [params.debug.actorName, params.debug.actorRole ? `(${params.debug.actorRole})` : '']
+      .filter(Boolean)
+      .join(' ');
+    lines.push(
+      `• <b>Хто / звідки:</b> ${escapeHtml(who || '—')}${params.debug.channel ? ` · ${escapeHtml(params.debug.channel)}` : ''}`
+    );
   }
-  if (status === 401 || status === 403) {
-    return withAiSupportNotice('Помилка доступу Eleven AI (ключ відхилено)');
+  if (params.provider || params.model) {
+    lines.push(`• <b>Рушій:</b> ${escapeHtml([params.provider, params.model].filter(Boolean).join(' · '))}`);
   }
-  if (context === 'voice') {
-    return withAiSupportNotice(`Не вдалося розпізнати голос (помилка Eleven AI, HTTP ${status})`);
+  if (params.details) {
+    lines.push(`• <b>Деталі:</b> <code>${escapeHtml(params.details.slice(0, 700))}</code>`);
   }
-  return withAiSupportNotice(`Помилка сервісу Eleven AI (HTTP ${status})`);
+
+  const dedupeKey = `${params.context || 'chat'}:${params.status || 0}:${kind}`;
+  await notifyDeveloperOnly(lines.join('\n'), dedupeKey).catch(() => {});
+}
+
+function throwReportedUpstreamError(params: {
+  status: number;
+  rawMessage?: string;
+  context: 'chat' | 'voice';
+  provider: AiProviderKind;
+  model: string;
+  debug?: AiDebugContext;
+}): never {
+  console.error(`Eleven AI upstream (${params.context}) HTTP ${params.status}:`, params.rawMessage || '');
+  void notifyDevAiError({
+    reason: 'Помилка зовнішнього API',
+    details: params.rawMessage || `HTTP ${params.status}`,
+    status: params.status,
+    provider: params.provider,
+    model: params.model,
+    context: params.context,
+    debug: params.debug,
+  });
+  throw new AiReportedError(AI_GENERIC_ERROR);
 }
 
 async function readAiSettings(): Promise<Record<string, string>> {
@@ -225,7 +285,8 @@ async function runGeminiLoop(
   systemPrompt: string,
   history: AiChatMessage[],
   tools: AiToolDeclaration[],
-  callbacks: AiLoopCallbacks
+  callbacks: AiLoopCallbacks,
+  debug?: AiDebugContext
 ): Promise<{ text: string; model: string }> {
   const contents: GeminiContent[] = history.map((m) => ({
     role: m.role === 'assistant' ? 'model' : 'user',
@@ -277,8 +338,14 @@ async function runGeminiLoop(
       candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
     };
     if (!res.ok) {
-      console.error('AI core error:', res.status, data?.error?.message || '');
-      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'chat'));
+      throwReportedUpstreamError({
+        status: res.status,
+        rawMessage: data?.error?.message,
+        context: 'chat',
+        provider: 'gemini',
+        model: config.model,
+        debug,
+      });
     }
 
     const candidate = data?.candidates?.[0];
@@ -290,7 +357,7 @@ async function runGeminiLoop(
       const text = parts
         .filter((p): p is GeminiFunctionCallPart & { text: string } => typeof p?.text === 'string')
         .map((p) => p.text)
-        .join('\n')
+        .join('')
         .trim();
       return {
         text: text || 'Готово.',
@@ -342,7 +409,8 @@ async function runOpenAiLoop(
   systemPrompt: string,
   history: AiChatMessage[],
   tools: AiToolDeclaration[],
-  callbacks: AiLoopCallbacks
+  callbacks: AiLoopCallbacks,
+  debug?: AiDebugContext
 ): Promise<{ text: string; model: string }> {
   const messages: OpenAiMessage[] = [
     { role: 'system', content: systemPrompt },
@@ -390,12 +458,27 @@ async function runOpenAiLoop(
       choices?: Array<{ message?: OpenAiMessage }>;
     };
     if (!res.ok) {
-      console.error('AI alt core error:', res.status, data?.error?.message || '');
-      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'chat'));
+      throwReportedUpstreamError({
+        status: res.status,
+        rawMessage: data?.error?.message,
+        context: 'chat',
+        provider: 'openai',
+        model: config.model,
+        debug,
+      });
     }
 
     const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error(withAiSupportNotice('Порожня відповідь від Eleven AI'));
+    if (!msg) {
+      void notifyDevAiError({
+        reason: 'Порожня відповідь від API',
+        provider: 'openai',
+        model: config.model,
+        context: 'chat',
+        debug,
+      });
+      throw new AiReportedError(AI_GENERIC_ERROR);
+    }
 
     const toolCalls: OpenAiToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (toolCalls.length === 0) {
@@ -439,18 +522,25 @@ export async function runAiConversation(
   systemPrompt: string,
   history: AiChatMessage[],
   tools: AiToolDeclaration[],
-  callbacks: AiLoopCallbacks
+  callbacks: AiLoopCallbacks,
+  debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   const config = await resolveAiConfig();
   if (!config) {
-    throw new Error(withAiSupportNotice('Eleven AI тимчасово не підключений'));
+    void notifyDevAiError({
+      reason: 'Не налаштовано API-ключ',
+      details: 'Відсутній GEMINI_API_KEY / OPENAI_API_KEY у env та server_secrets',
+      context: 'chat',
+      debug,
+    });
+    throw new AiReportedError(AI_GENERIC_ERROR);
   }
 
   if (config.provider === 'gemini') {
-    const out = await runGeminiLoop(config, systemPrompt, history, tools, callbacks);
+    const out = await runGeminiLoop(config, systemPrompt, history, tools, callbacks, debug);
     return { ...out, provider: 'gemini' };
   }
-  const out = await runOpenAiLoop(config, systemPrompt, history, tools, callbacks);
+  const out = await runOpenAiLoop(config, systemPrompt, history, tools, callbacks, debug);
   return { ...out, provider: 'openai' };
 }
 
@@ -465,20 +555,29 @@ export async function testAiConnection(): Promise<{
   try {
     const config = await resolveAiConfig();
     if (!config) {
-      return { ok: false, error: withAiSupportNotice('Ключ доступу Eleven AI не налаштовано') };
+      void notifyDevAiError({
+        reason: 'Перевірка підключення: ключ не задано',
+        context: 'config',
+      });
+      return { ok: false, error: AI_GENERIC_ERROR };
     }
     const out = await runAiConversation(
       'You are a connection health check. Reply with exactly: OK',
       [{ role: 'user', content: 'Ping' }],
       [],
-      { executeTool: async () => ({ ok: true }) }
+      { executeTool: async () => ({ ok: true }) },
+      { channel: 'Налаштування (тест)' }
     );
     return { ok: true, provider: out.provider, model: out.model, reply: out.text };
   } catch (err: unknown) {
-    return {
-      ok: false,
-      error: withAiSupportNotice(err instanceof Error ? err.message : 'Помилка підключення до Eleven AI'),
-    };
+    if (!(err instanceof AiReportedError)) {
+      void notifyDevAiError({
+        reason: 'Помилка перевірки підключення',
+        details: err instanceof Error ? err.message : String(err),
+        context: 'config',
+      });
+    }
+    return { ok: false, error: AI_GENERIC_ERROR };
   }
 }
 
@@ -519,10 +618,17 @@ export async function transcribeAudio(params: {
   audioBuffer: Buffer;
   mimeType: string;
   barberNames?: string[];
+  debug?: AiDebugContext;
 }): Promise<string> {
   const config = await resolveAiConfig();
   if (!config) {
-    throw new Error(withAiSupportNotice('Eleven AI тимчасово не підключений'));
+    void notifyDevAiError({
+      reason: 'Не налаштовано API-ключ (голос)',
+      details: 'Відсутній GEMINI_API_KEY / OPENAI_API_KEY у env та server_secrets',
+      context: 'voice',
+      debug: params.debug,
+    });
+    throw new AiReportedError(AI_GENERIC_ERROR);
   }
 
   const mimeType = normalizeAudioMime(params.mimeType);
@@ -575,8 +681,14 @@ export async function transcribeAudio(params: {
     };
 
     if (!res.ok) {
-      console.error('AI audio transcribe error:', res.status, data?.error?.message || '');
-      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'voice'));
+      throwReportedUpstreamError({
+        status: res.status,
+        rawMessage: data?.error?.message,
+        context: 'voice',
+        provider: 'gemini',
+        model: config.model,
+        debug: params.debug,
+      });
     }
 
     const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
@@ -604,8 +716,14 @@ export async function transcribeAudio(params: {
 
   const data = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
   if (!res.ok) {
-    console.error('AI alt audio transcribe error:', res.status, data?.error?.message || '');
-    throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'voice'));
+    throwReportedUpstreamError({
+      status: res.status,
+      rawMessage: data?.error?.message,
+      context: 'voice',
+      provider: 'openai',
+      model: config.model,
+      debug: params.debug,
+    });
   }
   return String(data?.text || '').trim();
 }

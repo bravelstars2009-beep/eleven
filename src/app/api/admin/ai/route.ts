@@ -10,7 +10,7 @@ import {
   resolvePendingConfirmation,
   runAiTurn,
 } from '@/lib/ai/agent';
-import { getAiConfigSummary, withAiSupportNotice } from '@/lib/ai/provider';
+import { AI_GENERIC_ERROR, AiReportedError, getAiConfigSummary, notifyDevAiError } from '@/lib/ai/provider';
 import type { AiActorContext } from '@/lib/ai/tools';
 
 export const dynamic = 'force-dynamic';
@@ -96,7 +96,15 @@ export async function GET(req: NextRequest) {
     });
   } catch (err) {
     console.error('AI GET error:', err);
-    return NextResponse.json({ error: withAiSupportNotice('Не вдалося завантажити чат Eleven AI') }, { status: 500 });
+    if (!(err instanceof AiReportedError)) {
+      void notifyDevAiError({
+        reason: 'Помилка завантаження чату (GET /api/admin/ai)',
+        details: err instanceof Error ? err.message : String(err),
+        context: 'chat',
+        debug: { channel: 'Веб-чат', actorName: staff.name || staff.email, actorRole: roleLabel(staff.role) },
+      });
+    }
+    return NextResponse.json({ error: AI_GENERIC_ERROR }, { status: 500 });
   }
 }
 
@@ -156,9 +164,16 @@ export async function POST(req: NextRequest) {
       conversations,
     });
   } catch (err: unknown) {
-    const msg = withAiSupportNotice(err instanceof Error ? err.message : 'Помилка виконання запиту Eleven AI');
     console.error('AI POST error:', err);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    if (!(err instanceof AiReportedError)) {
+      void notifyDevAiError({
+        reason: 'Помилка виконання запиту (POST /api/admin/ai)',
+        details: err instanceof Error ? err.message : String(err),
+        context: 'chat',
+        debug: { channel: 'Веб-чат', actorName: staff.name || staff.email, actorRole: roleLabel(staff.role) },
+      });
+    }
+    return NextResponse.json({ error: AI_GENERIC_ERROR }, { status: 500 });
   }
 }
 
@@ -189,9 +204,16 @@ export async function PATCH(req: NextRequest) {
       messages,
     });
   } catch (err: unknown) {
-    const msg = withAiSupportNotice(err instanceof Error ? err.message : 'Не вдалося підтвердити дію');
     console.error('AI PATCH error:', err);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    if (!(err instanceof AiReportedError)) {
+      void notifyDevAiError({
+        reason: 'Помилка підтвердження дії (PATCH /api/admin/ai)',
+        details: err instanceof Error ? err.message : String(err),
+        context: 'chat',
+        debug: { channel: 'Веб-чат', actorName: staff.name || staff.email, actorRole: roleLabel(staff.role) },
+      });
+    }
+    return NextResponse.json({ error: AI_GENERIC_ERROR }, { status: 500 });
   }
 }
 
@@ -212,6 +234,6 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ ok: true, conversations });
   } catch (err) {
     console.error('AI DELETE error:', err);
-    return NextResponse.json({ error: withAiSupportNotice('Не вдалося видалити чат') }, { status: 500 });
+    return NextResponse.json({ error: AI_GENERIC_ERROR }, { status: 500 });
   }
 }

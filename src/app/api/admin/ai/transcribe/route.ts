@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { currentStaff } from '@/lib/auth';
-import { transcribeAudio, withAiSupportNotice } from '@/lib/ai/provider';
+import { roleLabel } from '@/lib/roles';
+import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -13,6 +14,12 @@ export async function POST(req: NextRequest) {
   if (!staff) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+
+  const debug = {
+    channel: 'Веб-чат (голос)',
+    actorName: staff.name || staff.email,
+    actorRole: roleLabel(staff.role),
+  };
 
   try {
     const contentType = req.headers.get('content-type') || '';
@@ -53,6 +60,7 @@ export async function POST(req: NextRequest) {
       audioBuffer,
       mimeType,
       barberNames: barbers.map((b) => b.name).filter(Boolean),
+      debug,
     });
 
     if (!text) {
@@ -64,8 +72,15 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, text });
   } catch (err: unknown) {
-    const msg = withAiSupportNotice(err instanceof Error ? err.message : 'Не вдалося розпізнати голос');
     console.error('AI transcribe error:', err);
-    return NextResponse.json({ error: msg }, { status: 500 });
+    if (!(err instanceof AiReportedError)) {
+      void notifyDevAiError({
+        reason: 'Помилка розпізнавання голосу (веб)',
+        details: err instanceof Error ? err.message : String(err),
+        context: 'voice',
+        debug,
+      });
+    }
+    return NextResponse.json({ error: AI_GENERIC_ERROR }, { status: 500 });
   }
 }
