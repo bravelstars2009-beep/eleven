@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
 import { currentStaff } from '@/lib/auth';
-import { transcribeAudio } from '@/lib/ai/provider';
+import { transcribeAudio, withAiSupportNotice } from '@/lib/ai/provider';
 
 export const dynamic = 'force-dynamic';
 
@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, text });
   } catch (err: unknown) {
-    const msg = err instanceof Error ? err.message : 'Не вдалося розпізнати голос.';
+    const msg = withAiSupportNotice(err instanceof Error ? err.message : 'Не вдалося розпізнати голос');
     console.error('AI transcribe error:', err);
     return NextResponse.json({ error: msg }, { status: 500 });
   }

@@ -85,6 +85,36 @@ interface OpenAiMessage {
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
+export const AI_SUPPORT_HANDLE = '@MitsuSane';
+
+/** Гарантує, що будь-яке повідомлення про помилку чи ліміт ШІ містить контакт розробника для попередження. */
+export function withAiSupportNotice(message: string): string {
+  const clean = String(message || 'Виникла тимчасова помилка Eleven AI.').trim();
+  if (clean.includes(AI_SUPPORT_HANDLE)) return clean;
+  const punctuated = /[.!?]$/.test(clean) ? clean : `${clean}.`;
+  return `${punctuated} Будь ласка, попередьте ${AI_SUPPORT_HANDLE}.`;
+}
+
+function formatUpstreamAiError(status: number, rawMessage?: string, context: 'chat' | 'voice' = 'chat'): string {
+  const low = String(rawMessage || '').toLowerCase();
+  const isLimit =
+    status === 429 ||
+    low.includes('quota') ||
+    low.includes('rate limit') ||
+    low.includes('resource_exhausted') ||
+    low.includes('limit');
+
+  if (isLimit) {
+    return withAiSupportNotice('Досягнуто ліміт запитів Eleven AI');
+  }
+  if (status === 401 || status === 403) {
+    return withAiSupportNotice('Помилка доступу Eleven AI (ключ відхилено)');
+  }
+  if (context === 'voice') {
+    return withAiSupportNotice(`Не вдалося розпізнати голос (помилка Eleven AI, HTTP ${status})`);
+  }
+  return withAiSupportNotice(`Помилка сервісу Eleven AI (HTTP ${status})`);
+}
 
 async function readAiSettings(): Promise<Record<string, string>> {
   try {
@@ -248,13 +278,7 @@ async function runGeminiLoop(
     };
     if (!res.ok) {
       console.error('AI core error:', res.status, data?.error?.message || '');
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте його у «Налаштування» → «Eleven AI».');
-      }
-      if (res.status === 429) {
-        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
-      }
-      throw new Error(`Помилка сервісу Eleven AI (HTTP ${res.status}).`);
+      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'chat'));
     }
 
     const candidate = data?.candidates?.[0];
@@ -367,17 +391,11 @@ async function runOpenAiLoop(
     };
     if (!res.ok) {
       console.error('AI alt core error:', res.status, data?.error?.message || '');
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте його у «Налаштування» → «Eleven AI».');
-      }
-      if (res.status === 429) {
-        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
-      }
-      throw new Error(`Помилка сервісу Eleven AI (HTTP ${res.status}).`);
+      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'chat'));
     }
 
     const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error('Порожня відповідь від Eleven AI');
+    if (!msg) throw new Error(withAiSupportNotice('Порожня відповідь від Eleven AI'));
 
     const toolCalls: OpenAiToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (toolCalls.length === 0) {
@@ -425,9 +443,7 @@ export async function runAiConversation(
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   const config = await resolveAiConfig();
   if (!config) {
-    throw new Error(
-      'Eleven AI ще не підключений. Додайте ключ доступу в адмінці → «Налаштування» → «Eleven AI».'
-    );
+    throw new Error(withAiSupportNotice('Eleven AI тимчасово не підключений'));
   }
 
   if (config.provider === 'gemini') {
@@ -449,7 +465,7 @@ export async function testAiConnection(): Promise<{
   try {
     const config = await resolveAiConfig();
     if (!config) {
-      return { ok: false, error: 'Ключ API не налаштовано' };
+      return { ok: false, error: withAiSupportNotice('Ключ доступу Eleven AI не налаштовано') };
     }
     const out = await runAiConversation(
       'You are a connection health check. Reply with exactly: OK',
@@ -459,7 +475,10 @@ export async function testAiConnection(): Promise<{
     );
     return { ok: true, provider: out.provider, model: out.model, reply: out.text };
   } catch (err: unknown) {
-    return { ok: false, error: err instanceof Error ? err.message : 'Помилка підключення до ШІ' };
+    return {
+      ok: false,
+      error: withAiSupportNotice(err instanceof Error ? err.message : 'Помилка підключення до Eleven AI'),
+    };
   }
 }
 
@@ -503,7 +522,7 @@ export async function transcribeAudio(params: {
 }): Promise<string> {
   const config = await resolveAiConfig();
   if (!config) {
-    throw new Error('Eleven AI ще не підключений. Додайте ключ доступу в «Налаштування» → «Eleven AI».');
+    throw new Error(withAiSupportNotice('Eleven AI тимчасово не підключений'));
   }
 
   const mimeType = normalizeAudioMime(params.mimeType);
@@ -557,13 +576,7 @@ export async function transcribeAudio(params: {
 
     if (!res.ok) {
       console.error('AI audio transcribe error:', res.status, data?.error?.message || '');
-      if (res.status === 401 || res.status === 403) {
-        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте налаштування.');
-      }
-      if (res.status === 429) {
-        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
-      }
-      throw new Error('Не вдалося розпізнати голос. Спробуйте ще раз.');
+      throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'voice'));
     }
 
     const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
@@ -592,7 +605,7 @@ export async function transcribeAudio(params: {
   const data = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
   if (!res.ok) {
     console.error('AI alt audio transcribe error:', res.status, data?.error?.message || '');
-    throw new Error('Не вдалося розпізнати голос. Спробуйте ще раз.');
+    throw new Error(formatUpstreamAiError(res.status, data?.error?.message, 'voice'));
   }
   return String(data?.text || '').trim();
 }

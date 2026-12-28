@@ -993,7 +993,25 @@ export function AiChatTab({
 
         {error && (
           <div className="ai-error-bar" role="alert">
-            <span>{error}</span>
+            <span>
+              {(error.includes('@MitsuSane') ? error : `${error.replace(/\.$/, '')}. Будь ласка, попередьте @MitsuSane.`)
+                .split(/(@MitsuSane)/g)
+                .map((part, i) =>
+                  part === '@MitsuSane' ? (
+                    <a
+                      key={i}
+                      href="https://t.me/MitsuSane"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="ai-support-link"
+                    >
+                      @MitsuSane
+                    </a>
+                  ) : (
+                    <Fragment key={i}>{part}</Fragment>
+                  )
+                )}
+            </span>
             <button type="button" onClick={() => setError(null)} aria-label="Закрити помилку">
               <IconClose size={14} />
             </button>

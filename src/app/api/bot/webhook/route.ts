@@ -25,7 +25,7 @@ import { isRole, type Role } from '@/lib/roles';
 import { writeOffBooking, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, defaultAccountId } from '@/lib/finance';
 import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
-import { transcribeAudio } from '@/lib/ai/provider';
+import { transcribeAudio, withAiSupportNotice } from '@/lib/ai/provider';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -1686,7 +1686,10 @@ export async function POST(request: Request) {
         try {
           const downloaded = await downloadTelegramFile(String(voicePayload.file_id));
           if (!downloaded) {
-            await sendMessage(chatId, '⚠️ Не вдалося завантажити голосове повідомлення. Спробуйте ще раз.');
+            await sendMessage(
+              chatId,
+              `⚠️ ${escapeHtml(withAiSupportNotice('Не вдалося завантажити голосове повідомлення'))}`
+            );
             return NextResponse.json({ ok: true });
           }
 
@@ -1732,7 +1735,9 @@ export async function POST(request: Request) {
           );
         } catch (err: unknown) {
           console.error('Telegram voice AI error:', err);
-          const msg = err instanceof Error ? err.message : 'Тимчасова помилка. Спробуйте ще раз.';
+          const msg = withAiSupportNotice(
+            err instanceof Error ? err.message : 'Виникла тимчасова помилка Eleven AI'
+          );
           await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
         }
         return NextResponse.json({ ok: true });
@@ -1768,7 +1773,9 @@ export async function POST(request: Request) {
           await sendMessage(chatId, `${escapeHtml(result.reply)}${actionFooter}`, keyboard);
         } catch (err: unknown) {
           console.error('Telegram AI error:', err);
-          const msg = err instanceof Error ? err.message : 'Тимчасова помилка. Спробуйте ще раз.';
+          const msg = withAiSupportNotice(
+            err instanceof Error ? err.message : 'Виникла тимчасова помилка Eleven AI'
+          );
           await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
         }
         return NextResponse.json({ ok: true });
