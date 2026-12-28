@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   IconAlert,
   IconCheck,
   IconClose,
+  IconCopy,
   IconPlus,
   IconRefresh,
   IconSparkles,
@@ -31,7 +32,6 @@ interface MessageItem {
   content: string;
   actions: ExecutedAction[];
   pendingConfirmation: PendingConfirmation | null;
-  model: string | null;
   createdAt: string;
 }
 
@@ -43,22 +43,45 @@ interface ConversationItem {
   messageCount: number;
 }
 
-const ADMIN_PROMPTS = [
-  'Закрий 11:45 у вівторок для Лілії',
-  'На 30 число закрий день для Катерини',
-  'Відкрий усі дні на наступні 14 днів',
-  'Покажи прайс і зміни ціну або опис послуги',
-  'Яка виручка і скільки записів на сьогодні?',
-  'Перевір критичні залишки на складі',
+interface QuickChip {
+  label: string;
+  mode: 'send' | 'prefill';
+  text: string;
+}
+
+const ADMIN_WELCOME_PROMPTS = [
+  { title: 'Закрити точний час', text: 'Закрий 11:45 у вівторок для Лілії' },
+  { title: 'Закрити цілий день', text: 'На 30 число закрий день для Катерини' },
+  { title: 'Відкрити графік', text: 'Відкрий усі дні на наступні 14 днів' },
+  { title: 'Змінити прайс', text: 'Покажи актуальний прайс послуг' },
+  { title: 'Зведення салону', text: 'Яка виручка і скільки записів на сьогодні?' },
+  { title: 'Залишки складу', text: 'Перевір критичні залишки на складі' },
 ];
 
-const MASTER_PROMPTS = [
-  '11:45 закрий будь ласка у вівторок',
-  'На 30 число закрий будь ласка день',
-  'Відкрий усі дні',
-  'Хто записаний до мене на сьогодні і завтра?',
-  'Скільки я заробив(ла) за цей місяць?',
-  'Запиши клієнта Олега на завтра о 15:00',
+const MASTER_WELCOME_PROMPTS = [
+  { title: 'Закрити точний час', text: '11:45 закрий будь ласка у вівторок' },
+  { title: 'Закрити день', text: 'На 30 число закрий будь ласка день' },
+  { title: 'Відкрити всі дні', text: 'Відкрий усі дні' },
+  { title: 'Мої записи', text: 'Хто записаний до мене на сьогодні і завтра?' },
+  { title: 'Мій заробіток', text: 'Скільки я заробив(ла) за цей місяць?' },
+  { title: 'Швидкий запис', text: 'Запиши клієнта Олега на завтра о 15:00' },
+];
+
+const ADMIN_QUICK_CHIPS: QuickChip[] = [
+  { label: 'Зведення дня', mode: 'send', text: 'Яка виручка і скільки записів на сьогодні?' },
+  { label: 'Закрити час…', mode: 'prefill', text: 'Закрий час ' },
+  { label: 'Закрити день…', mode: 'prefill', text: 'Закрий день на ' },
+  { label: 'Відкрити дні…', mode: 'prefill', text: 'Відкрий усі дні для ' },
+  { label: 'Прайс', mode: 'send', text: 'Покажи актуальний прайс послуг' },
+  { label: 'Склад', mode: 'send', text: 'Перевір критичні залишки на складі' },
+];
+
+const MASTER_QUICK_CHIPS: QuickChip[] = [
+  { label: 'Мій графік', mode: 'send', text: 'Хто записаний до мене на сьогодні і завтра?' },
+  { label: 'Закрити час…', mode: 'prefill', text: 'Закрий мені ' },
+  { label: 'Закрити день…', mode: 'prefill', text: 'Закрий мені день на ' },
+  { label: 'Відкрити всі дні', mode: 'send', text: 'Відкрий усі дні' },
+  { label: 'Заробіток', mode: 'send', text: 'Скільки я заробив(ла) за цей місяць?' },
 ];
 
 function formatShortTime(iso: string) {
@@ -71,20 +94,46 @@ function formatShortTime(iso: string) {
   }
 }
 
+function formatClockOnly(iso: string) {
+  try {
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+/** Безпечний рендер жирного (**текст**) і моноширинного (`код`) тексту без dangerouslySetInnerHTML. */
+function renderFormattedText(text: string) {
+  const tokens = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return <strong key={idx}>{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+      return (
+        <code key={idx} className="ai-inline-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
 export function AiChatTab({
   onMutated,
   onOpenSettings,
   compact = false,
+  standalone = false,
 }: {
   onMutated?: () => void;
   onOpenSettings?: () => void;
   compact?: boolean;
+  standalone?: boolean;
 }) {
-  const [config, setConfig] = useState<{ configured: boolean; provider: string | null; model: string }>({
-    configured: true,
-    provider: null,
-    model: '',
-  });
+  const [configured, setConfigured] = useState(true);
   const [actor, setActor] = useState<{ role: string; roleLabel: string; name: string } | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -97,8 +146,12 @@ export function AiChatTab({
   const [error, setError] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState('');
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | number | null>(null);
+  const [showScrollDown, setShowScrollDown] = useState(false);
 
   const formRef = useRef<HTMLFormElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const tmpSeqRef = useRef(0);
   const inputId = useId();
@@ -111,10 +164,10 @@ export function AiChatTab({
       const res = await fetch(`/api/admin/ai${qs}`, { cache: 'no-store' });
       const data = await res.json();
       if (!res.ok) {
-        setError(data.error || 'Не вдалося завантажити чат ШІ');
+        setError(data.error || 'Не вдалося завантажити чат');
         return;
       }
-      setConfig(data.config || { configured: false, provider: null, model: '' });
+      setConfigured(Boolean(data.config?.configured));
       setActor(data.actor || null);
       setConversations(data.conversations || []);
       setActiveId(data.activeConversationId ?? null);
@@ -134,10 +187,10 @@ export function AiChatTab({
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) {
-          setError(data.error || 'Не вдалося завантажити чат ШІ');
+          setError(data.error || 'Не вдалося завантажити чат');
           return;
         }
-        setConfig(data.config || { configured: false, provider: null, model: '' });
+        setConfigured(Boolean(data.config?.configured));
         setActor(data.actor || null);
         setConversations(data.conversations || []);
         setActiveId(data.activeConversationId ?? null);
@@ -154,14 +207,35 @@ export function AiChatTab({
   }, []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
-  }, [messages.length, sending]);
+    if (!sidebarOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSidebarOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sidebarOpen]);
+
+  const scrollToBottom = useCallback((smooth = true) => {
+    endRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'end' });
+  }, []);
+
+  useEffect(() => {
+    scrollToBottom(true);
+  }, [messages.length, sending, scrollToBottom]);
+
+  const handleScroll = () => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    setShowScrollDown(distanceFromBottom > 140);
+  };
 
   const startNewChat = () => {
     setActiveId(null);
     setMessages([]);
     setError(null);
     setSidebarOpen(false);
+    requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
   const selectConversation = (id: number) => {
@@ -185,6 +259,16 @@ export function AiChatTab({
     }
   };
 
+  const copyReply = async (id: string | number, text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      setTimeout(() => setCopiedId((prev) => (prev === id ? null : prev)), 1500);
+    } catch {
+      /* ignore clipboard error */
+    }
+  };
+
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
     if (!text || sending) return;
@@ -200,7 +284,6 @@ export function AiChatTab({
       content: text,
       actions: [],
       pendingConfirmation: null,
-      model: null,
       createdAt: new Date().toISOString(),
     };
     setMessages((prev) => [...prev, optimisticUser]);
@@ -230,7 +313,7 @@ export function AiChatTab({
         ...prev.map((m) => (m.id === optimisticUser.id ? { ...m, id: data.userMessageId } : m)),
         data.assistantMessage,
       ]);
-      setLiveStatus('ШІ-асистент відповів.');
+      setLiveStatus('Eleven AI відповів.');
       if (data.mutated) {
         onMutated?.();
       }
@@ -241,6 +324,22 @@ export function AiChatTab({
     } finally {
       setSending(false);
     }
+  };
+
+  const handleQuickChip = (chip: QuickChip) => {
+    if (!configured || sending) return;
+    if (chip.mode === 'send') {
+      sendMessage(chip.text);
+      return;
+    }
+    setInput(chip.text);
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = chip.text.length;
+      el.setSelectionRange(len, len);
+    });
   };
 
   const handleConfirmation = async (token: string, decision: 'confirm' | 'cancel') => {
@@ -289,34 +388,46 @@ export function AiChatTab({
   };
 
   const isMaster = actor?.role === 'master';
-  const prompts = isMaster ? MASTER_PROMPTS : ADMIN_PROMPTS;
+  const welcomePrompts = isMaster ? MASTER_WELCOME_PROMPTS : ADMIN_WELCOME_PROMPTS;
+  const quickChips = isMaster ? MASTER_QUICK_CHIPS : ADMIN_QUICK_CHIPS;
+  const activeConv = conversations.find((c) => c.id === activeId);
 
   return (
-    <div className={`ai-shell ${compact ? 'compact' : ''}`}>
+    <div className={`ai-shell ${compact ? 'compact' : ''} ${standalone ? 'standalone' : ''}`}>
+      {/* Затемнення під мобільною шухлядою історії */}
+      {sidebarOpen && (
+        <div
+          className="ai-backdrop"
+          onClick={() => setSidebarOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* ─── Ліва панель історії чатів ─── */}
-      <aside className={`ai-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Історія чатів ШІ">
+      <aside className={`ai-sidebar ${sidebarOpen ? 'open' : ''}`} aria-label="Історія чатів">
         <div className="ai-sidebar-head">
-          <button type="button" className="mini-btn active" style={{ flex: 1 }} onClick={startNewChat}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, justifyContent: 'center' }}>
-              <IconPlus size={14} /> Новий чат
-            </span>
+          <button type="button" className="ai-new-chat-btn" onClick={startNewChat}>
+            <IconPlus size={14} />
+            <span>Новий чат</span>
           </button>
           <button
             type="button"
-            className="mini-btn ai-mobile-close"
+            className="ai-icon-btn ai-mobile-close"
             onClick={() => setSidebarOpen(false)}
             aria-label="Закрити історію чатів"
           >
-            <IconClose size={14} />
+            <IconClose size={15} />
           </button>
         </div>
+
+        <div className="ai-sidebar-caption">Історія діалогів · Веб і Telegram</div>
 
         <div className="ai-conv-list">
           {loading && conversations.length === 0 ? (
             <div className="ai-empty-list">Завантаження історії…</div>
           ) : conversations.length === 0 ? (
             <div className="ai-empty-list">
-              Історія зʼявиться після першого повідомлення. Чати з Telegram також зберігаються тут.
+              Історія зʼявиться після першого запиту. Діалоги з Telegram-бота синхронізуються сюди автоматично.
             </div>
           ) : (
             conversations.map((c) => {
@@ -332,7 +443,7 @@ export function AiChatTab({
                     <div className="ai-conv-meta">
                       {c.channel === 'telegram' ? (
                         <span className="ai-chan-pill tg">
-                          <IconTelegram size={11} /> Telegram
+                          <IconTelegram size={10} /> Telegram
                         </span>
                       ) : (
                         <span className="ai-chan-pill">Веб</span>
@@ -359,52 +470,77 @@ export function AiChatTab({
       {/* ─── Основне вікно чату ─── */}
       <div className="ai-main">
         <div className="ai-topbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <div className="ai-topbar-left">
             <button
               type="button"
-              className="mini-btn ai-mobile-toggle"
+              className="ai-pill-btn ai-mobile-toggle"
               onClick={() => setSidebarOpen((v) => !v)}
+              aria-expanded={sidebarOpen}
             >
-              Історія ({conversations.length})
+              <span>Історія</span>
+              {conversations.length > 0 && <span className="ai-count-dot">{conversations.length}</span>}
             </button>
-            <div className="ai-topbar-title">
-              <span className="ai-spark-badge" aria-hidden="true">
-                <IconSparkles size={14} />
-              </span>
-              <div style={{ minWidth: 0 }}>
-                <div className="ai-title-text">Автономний ШІ-асистент</div>
-                <div className="ai-sub-text">
-                  {actor?.roleLabel ? `${actor.roleLabel} · ` : ''}
-                  {isMaster ? 'Ваш графік, записи та зарплата' : 'Повне керування салоном і прайсом'}
+
+            {!standalone && (
+              <div className="ai-topbar-title">
+                <span className="ai-spark-badge" aria-hidden="true">
+                  <IconSparkles size={14} />
+                </span>
+                <div style={{ minWidth: 0 }}>
+                  <div className="ai-title-text">Eleven AI</div>
+                  <div className="ai-sub-text">
+                    {actor?.roleLabel ? `${actor.roleLabel} · ` : ''}
+                    {isMaster ? 'Ваш графік, записи та заробіток' : 'Повне керування салоном'}
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
+
+            {standalone && (
+              <div className="ai-conv-crumb">
+                {activeConv ? (
+                  <>
+                    {activeConv.channel === 'telegram' && <IconTelegram size={13} />}
+                    <span className="ai-conv-crumb-text">{activeConv.title}</span>
+                  </>
+                ) : (
+                  <span className="ai-conv-crumb-text">Новий діалог</span>
+                )}
+              </div>
+            )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {config.configured ? (
-              <span className="badge ok">{config.model || 'ШІ активний'}</span>
-            ) : (
-              <span className="badge warn">Ключ API не налаштовано</span>
-            )}
+          <div className="ai-topbar-right">
+            <span className={`ai-live-pill ${configured ? 'on' : 'off'}`}>
+              <span className="ai-live-dot" aria-hidden="true" />
+              <span>{configured ? 'Онлайн' : 'Не підключено'}</span>
+            </span>
             <button
               type="button"
-              className="mini-btn"
+              className="ai-pill-btn ai-quick-new"
+              onClick={startNewChat}
+              title="Почати новий чат"
+            >
+              <IconPlus size={13} />
+              <span>Новий</span>
+            </button>
+            <button
+              type="button"
+              className="ai-icon-btn"
               onClick={() => loadChat(activeId)}
               aria-label="Оновити історію чату"
               title="Оновити"
             >
-              <IconRefresh size={13} />
+              <IconRefresh size={14} />
             </button>
           </div>
         </div>
 
-        {!config.configured && (
+        {!configured && (
           <div className="ai-banner-warn" role="alert">
             <IconAlert size={16} />
             <div style={{ flex: 1 }}>
-              <strong>ШІ ще не підключено.</strong> Додайте ключ <code>GEMINI_API_KEY</code> (Google AI Studio) або{' '}
-              <code>OPENAI_API_KEY</code> у налаштуваннях Render чи в адмінці → «Налаштування» → «ШІ-асистент».
+              <strong>Eleven AI ще не підключений.</strong> Додайте ключ доступу в «Налаштування» → «Eleven AI».
             </div>
             {onOpenSettings && (
               <button type="button" className="mini-btn active" onClick={onOpenSettings}>
@@ -414,96 +550,132 @@ export function AiChatTab({
           </div>
         )}
 
-        <div className="ai-messages">
-          {messages.length === 0 && !loading ? (
-            <div className="ai-welcome">
-              <div className="ai-welcome-icon" aria-hidden="true">
-                <IconSparkles size={24} />
-              </div>
-              <h2 className="ai-welcome-title">Напишіть задачу звичайними словами</h2>
-              <p className="ai-welcome-sub">
-                Асистент працює синхронно тут і в Telegram-боті: закриває й відкриває години або дні, керує
-                записами{isMaster ? ' та показує ваш заробіток.' : ', додає й змінює послуги, ціни, описи, картки клієнтів і налаштування.'}
-              </p>
+        <div className="ai-messages-wrap">
+          <div ref={scrollerRef} className="ai-messages" onScroll={handleScroll}>
+            {messages.length === 0 && !loading ? (
+              <div className="ai-welcome">
+                <div className="ai-welcome-halo" aria-hidden="true" />
+                <div className="ai-welcome-icon" aria-hidden="true">
+                  <IconSparkles size={24} />
+                </div>
+                <h2 className="ai-welcome-title">Чим допомогти сьогодні?</h2>
+                <p className="ai-welcome-sub">
+                  Пишіть звичайними словами — я працюю тут і в Telegram-боті синхронно: закриваю й відкриваю години
+                  або дні, керую записами
+                  {isMaster ? ' та показую ваш заробіток.' : ', оновлюю прайс, описи послуг, CRM і налаштування.'}
+                </p>
 
-              <div className="ai-prompt-grid">
-                {prompts.map((p) => (
-                  <button
-                    key={p}
-                    type="button"
-                    className="ai-prompt-chip"
-                    onClick={() => sendMessage(p)}
-                    disabled={sending || !config.configured}
-                  >
-                    {p}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            messages.map((m) => (
-              <div key={m.id} className={`ai-msg ${m.role}`}>
-                <div className="ai-msg-bubble">
-                  {m.actions && m.actions.length > 0 && (
-                    <div className="ai-actions-list">
-                      {m.actions.map((act, i) => (
-                        <span key={`${m.id}-act-${i}`} className={`ai-action-pill ${act.mutated ? 'mutated' : ''}`}>
-                          {act.ok ? <IconCheck size={11} /> : <IconAlert size={11} />}
-                          <span>{act.label}</span>
-                        </span>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className="ai-msg-text">{m.content}</div>
-
-                  {m.pendingConfirmation && (
-                    <div className="ai-confirm-box">
-                      <div className="ai-confirm-head">
-                        <IconAlert size={15} /> Потрібне підтвердження
-                      </div>
-                      <p className="ai-confirm-summary">{m.pendingConfirmation.summary}</p>
-                      <div className="ai-confirm-btns">
-                        <button
-                          type="button"
-                          className="mini-btn active"
-                          disabled={confirmingToken === m.pendingConfirmation.token}
-                          onClick={() => handleConfirmation(m.pendingConfirmation!.token, 'confirm')}
-                        >
-                          {confirmingToken === m.pendingConfirmation.token ? 'Виконую…' : 'Підтвердити дію'}
-                        </button>
-                        <button
-                          type="button"
-                          className="mini-btn danger"
-                          disabled={confirmingToken === m.pendingConfirmation.token}
-                          onClick={() => handleConfirmation(m.pendingConfirmation!.token, 'cancel')}
-                        >
-                          Скасувати
-                        </button>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="ai-msg-meta">
-                    <span>{formatShortTime(m.createdAt)}</span>
-                    {m.model && <span>· {m.model}</span>}
-                  </div>
+                <div className="ai-prompt-grid">
+                  {welcomePrompts.map((p) => (
+                    <button
+                      key={p.text}
+                      type="button"
+                      className="ai-prompt-card"
+                      onClick={() => sendMessage(p.text)}
+                      disabled={sending || !configured}
+                    >
+                      <span className="ai-prompt-card-title">{p.title}</span>
+                      <span className="ai-prompt-card-text">«{p.text}»</span>
+                    </button>
+                  ))}
                 </div>
               </div>
-            ))
-          )}
+            ) : (
+              <div className="ai-thread">
+                {messages.map((m) => (
+                  <div key={m.id} className={`ai-msg ${m.role}`}>
+                    {m.role === 'assistant' && (
+                      <span className="ai-msg-avatar" aria-hidden="true">
+                        <IconSparkles size={13} />
+                      </span>
+                    )}
+                    <div className="ai-msg-bubble">
+                      {m.actions && m.actions.length > 0 && (
+                        <div className="ai-actions-list">
+                          {m.actions.map((act, i) => (
+                            <span key={`${m.id}-act-${i}`} className={`ai-action-pill ${act.mutated ? 'mutated' : ''}`}>
+                              {act.ok ? <IconCheck size={11} /> : <IconAlert size={11} />}
+                              <span>{act.label}</span>
+                            </span>
+                          ))}
+                        </div>
+                      )}
 
-          {sending && (
-            <div className="ai-msg assistant" role="progressbar" aria-label="ШІ-асистент обробляє запит">
-              <div className="ai-msg-bubble ai-thinking">
-                <span className="ai-dot" />
-                <span className="ai-dot" />
-                <span className="ai-dot" />
-                <span>Виконую запит…</span>
+                      <div className="ai-msg-text">{renderFormattedText(m.content)}</div>
+
+                      {m.pendingConfirmation && (
+                        <div className="ai-confirm-box">
+                          <div className="ai-confirm-head">
+                            <IconAlert size={15} /> Потрібне підтвердження
+                          </div>
+                          <p className="ai-confirm-summary">{m.pendingConfirmation.summary}</p>
+                          <div className="ai-confirm-btns">
+                            <button
+                              type="button"
+                              className="mini-btn active"
+                              disabled={confirmingToken === m.pendingConfirmation.token}
+                              onClick={() => handleConfirmation(m.pendingConfirmation!.token, 'confirm')}
+                            >
+                              {confirmingToken === m.pendingConfirmation.token ? 'Виконую…' : 'Підтвердити дію'}
+                            </button>
+                            <button
+                              type="button"
+                              className="mini-btn danger"
+                              disabled={confirmingToken === m.pendingConfirmation.token}
+                              onClick={() => handleConfirmation(m.pendingConfirmation!.token, 'cancel')}
+                            >
+                              Скасувати
+                            </button>
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="ai-msg-meta">
+                        <span>{formatClockOnly(m.createdAt)}</span>
+                        {m.role === 'assistant' && (
+                          <button
+                            type="button"
+                            className="ai-copy-btn"
+                            onClick={() => copyReply(m.id, m.content)}
+                            aria-label="Скопіювати відповідь"
+                            title="Скопіювати"
+                          >
+                            {copiedId === m.id ? <IconCheck size={12} /> : <IconCopy size={12} />}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+
+                {sending && (
+                  <div className="ai-msg assistant" role="progressbar" aria-label="Eleven AI обробляє запит">
+                    <span className="ai-msg-avatar" aria-hidden="true">
+                      <IconSparkles size={13} />
+                    </span>
+                    <div className="ai-msg-bubble ai-thinking">
+                      <span className="ai-dot" />
+                      <span className="ai-dot" />
+                      <span className="ai-dot" />
+                      <span>Працюю над задачею…</span>
+                    </div>
+                  </div>
+                )}
+                <div ref={endRef} />
               </div>
-            </div>
+            )}
+          </div>
+
+          {showScrollDown && (
+            <button
+              type="button"
+              className="ai-scroll-down"
+              onClick={() => scrollToBottom(true)}
+              aria-label="Прокрутити до останніх повідомлень"
+            >
+              ↓ Донизу
+            </button>
           )}
-          <div ref={endRef} />
         </div>
 
         <div className="visually-hidden" aria-live="polite" aria-atomic="true">
@@ -519,32 +691,61 @@ export function AiChatTab({
           </div>
         )}
 
-        <form ref={formRef} className="ai-composer" onSubmit={handleSubmit}>
-          <label htmlFor={inputId} className="visually-hidden">
-            Повідомлення ШІ-асистенту
-          </label>
-          <textarea
-            id={inputId}
-            className="ai-textarea"
-            rows={1}
-            placeholder={
-              isMaster
-                ? 'Наприклад: «11:45 закрий у вівторок» або «на 30 закрий день»…'
-                : 'Наприклад: «Закрий 11:45 у вівторок» або «Зміни ціну стрижки на 750 грн»…'
-            }
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            onKeyDown={handleKeyDown}
-            disabled={sending}
-          />
-          <button
-            type="submit"
-            className="btn-primary ai-send-btn"
-            disabled={sending || !input.trim()}
-          >
-            {sending ? '…' : 'Надіслати'}
-          </button>
-        </form>
+        {/* Швидкі підказки завжди під рукою над полем вводу */}
+        <div className="ai-composer-dock">
+          {messages.length > 0 && (
+            <div className="ai-quick-strip" role="toolbar" aria-label="Швидкі команди">
+              {quickChips.map((chip) => (
+                <button
+                  key={chip.label}
+                  type="button"
+                  className="ai-quick-chip"
+                  onClick={() => handleQuickChip(chip)}
+                  disabled={sending || !configured}
+                >
+                  {chip.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          <form ref={formRef} className="ai-composer" onSubmit={handleSubmit}>
+            <label htmlFor={inputId} className="visually-hidden">
+              Повідомлення Eleven AI
+            </label>
+            <textarea
+              ref={textareaRef}
+              id={inputId}
+              className="ai-textarea"
+              rows={1}
+              placeholder={
+                isMaster
+                  ? 'Напишіть задачу… наприклад: «11:45 закрий у вівторок»'
+                  : 'Напишіть задачу… наприклад: «Закрий 11:45 у вівторок» або «Зміни ціну стрижки»'
+              }
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={handleKeyDown}
+              disabled={sending}
+            />
+            <button
+              type="submit"
+              className="ai-send-fab"
+              disabled={sending || !input.trim()}
+              aria-label="Надіслати повідомлення"
+              title="Надіслати"
+            >
+              {sending ? (
+                <span className="ai-send-spin" aria-hidden="true" />
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M12 19V5" />
+                  <path d="m5 12 7-7 7 7" />
+                </svg>
+              )}
+            </button>
+          </form>
+        </div>
       </div>
     </div>
   );

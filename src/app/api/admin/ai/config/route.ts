@@ -7,6 +7,23 @@ import { getAiConfigSummary, testAiConnection } from '@/lib/ai/provider';
 
 export const dynamic = 'force-dynamic';
 
+function toPublicSummary(summary: Awaited<ReturnType<typeof getAiConfigSummary>>) {
+  const engineMode =
+    summary.preferredProvider === 'gemini'
+      ? 'primary'
+      : summary.preferredProvider === 'openai'
+        ? 'secondary'
+        : 'auto';
+  return {
+    configured: summary.configured,
+    engineMode,
+    customModel: summary.customModel,
+    baseUrl: summary.baseUrl,
+    primaryKey: summary.gemini,
+    secondaryKey: summary.openai,
+  };
+}
+
 /** Повертає статус конфігурації ШІ (НІКОЛИ не повертає самі API-ключі). */
 export async function GET() {
   if (!(await requirePerm('settings.manage'))) {
@@ -16,14 +33,14 @@ export async function GET() {
   try {
     await ensureSchema();
     const summary = await getAiConfigSummary();
-    return NextResponse.json(summary);
+    return NextResponse.json(toPublicSummary(summary));
   } catch (err) {
     console.error('AI config GET error:', err);
     return NextResponse.json({ error: 'Не вдалося завантажити налаштування ШІ' }, { status: 500 });
   }
 }
 
-/** Зберігає провайдер, модель і write-only API-ключі в server_secrets або перевіряє підключення. */
+/** Зберігає параметри рушія і write-only API-ключі в server_secrets або перевіряє підключення. */
 export async function POST(req: NextRequest) {
   if (!(await requirePerm('settings.manage'))) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -35,12 +52,19 @@ export async function POST(req: NextRequest) {
 
     if (body?.action === 'test') {
       const result = await testAiConnection();
-      return NextResponse.json(result, { status: result.ok ? 200 : 400 });
+      return NextResponse.json(
+        result.ok ? { ok: true, reply: result.reply } : { ok: false, error: result.error },
+        { status: result.ok ? 200 : 400 }
+      );
     }
 
-    const provider = ['auto', 'gemini', 'openai'].includes(String(body?.provider))
-      ? String(body.provider)
-      : 'auto';
+    const rawMode = String(body?.engineMode || body?.provider || 'auto');
+    const provider =
+      rawMode === 'primary' || rawMode === 'gemini'
+        ? 'gemini'
+        : rawMode === 'secondary' || rawMode === 'openai'
+          ? 'openai'
+          : 'auto';
     const model = String(body?.model || '').trim().slice(0, 100);
     const baseUrl = String(body?.baseUrl || '').trim().slice(0, 250);
 
@@ -57,20 +81,33 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (body?.clearGeminiKey) {
+    const primarySecret =
+      typeof body?.primaryApiKey === 'string' && body.primaryApiKey.trim()
+        ? body.primaryApiKey.trim()
+        : typeof body?.geminiApiKey === 'string' && body.geminiApiKey.trim()
+          ? body.geminiApiKey.trim()
+          : '';
+    const secondarySecret =
+      typeof body?.secondaryApiKey === 'string' && body.secondaryApiKey.trim()
+        ? body.secondaryApiKey.trim()
+        : typeof body?.openaiApiKey === 'string' && body.openaiApiKey.trim()
+          ? body.openaiApiKey.trim()
+          : '';
+
+    if (body?.clearPrimaryKey || body?.clearGeminiKey) {
       await setServerSecret('gemini_api_key', null);
-    } else if (typeof body?.geminiApiKey === 'string' && body.geminiApiKey.trim()) {
-      await setServerSecret('gemini_api_key', body.geminiApiKey.trim());
+    } else if (primarySecret) {
+      await setServerSecret('gemini_api_key', primarySecret);
     }
 
-    if (body?.clearOpenaiKey) {
+    if (body?.clearSecondaryKey || body?.clearOpenaiKey) {
       await setServerSecret('openai_api_key', null);
-    } else if (typeof body?.openaiApiKey === 'string' && body.openaiApiKey.trim()) {
-      await setServerSecret('openai_api_key', body.openaiApiKey.trim());
+    } else if (secondarySecret) {
+      await setServerSecret('openai_api_key', secondarySecret);
     }
 
     const summary = await getAiConfigSummary();
-    return NextResponse.json({ ok: true, ...summary });
+    return NextResponse.json({ ok: true, ...toPublicSummary(summary) });
   } catch (err) {
     console.error('AI config POST error:', err);
     return NextResponse.json({ error: 'Не вдалося зберегти налаштування ШІ' }, { status: 500 });

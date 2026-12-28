@@ -123,6 +123,7 @@ export async function getAiConfigSummary() {
     preferredProvider: preferred === 'gemini' || preferred === 'openai' ? preferred : 'auto',
     activeProvider,
     model: activeModel,
+    customModel: cfg.ai_model || '',
     baseUrl: cfg.ai_base_url || process.env.OPENAI_BASE_URL || '',
     gemini: geminiStatus,
     openai: openaiStatus,
@@ -246,8 +247,14 @@ async function runGeminiLoop(
       candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
     };
     if (!res.ok) {
-      const msg = data?.error?.message || `Gemini API HTTP ${res.status}`;
-      throw new Error(msg);
+      console.error('AI core error:', res.status, data?.error?.message || '');
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте його у «Налаштування» → «Eleven AI».');
+      }
+      if (res.status === 429) {
+        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
+      }
+      throw new Error(`Помилка сервісу Eleven AI (HTTP ${res.status}).`);
     }
 
     const candidate = data?.candidates?.[0];
@@ -359,12 +366,18 @@ async function runOpenAiLoop(
       choices?: Array<{ message?: OpenAiMessage }>;
     };
     if (!res.ok) {
-      const msg = data?.error?.message || `OpenAI API HTTP ${res.status}`;
-      throw new Error(msg);
+      console.error('AI alt core error:', res.status, data?.error?.message || '');
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте його у «Налаштування» → «Eleven AI».');
+      }
+      if (res.status === 429) {
+        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
+      }
+      throw new Error(`Помилка сервісу Eleven AI (HTTP ${res.status}).`);
     }
 
     const msg = data?.choices?.[0]?.message;
-    if (!msg) throw new Error('Empty response from AI provider');
+    if (!msg) throw new Error('Порожня відповідь від Eleven AI');
 
     const toolCalls: OpenAiToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (toolCalls.length === 0) {
@@ -413,7 +426,7 @@ export async function runAiConversation(
   const config = await resolveAiConfig();
   if (!config) {
     throw new Error(
-      'ШІ-асистент ще не підключений. Додайте GEMINI_API_KEY або OPENAI_API_KEY у налаштуваннях Render чи в адмінці → «Налаштування» → «ШІ-асистент».'
+      'Eleven AI ще не підключений. Додайте ключ доступу в адмінці → «Налаштування» → «Eleven AI».'
     );
   }
 

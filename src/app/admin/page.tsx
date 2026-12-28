@@ -131,6 +131,8 @@ export default function AdminPage() {
     if (savedCollapse) setCollapsed(savedCollapse === 'true');
     const savedSound = localStorage.getItem('admin_sound_enabled');
     if (savedSound !== null) setSoundEnabled(savedSound === 'true');
+    const urlTab = new URLSearchParams(window.location.search).get('tab');
+    if (urlTab && PAGES[urlTab]) setTab(urlTab);
   }, [status]);
 
   const loadBookings = useCallback(async () => {

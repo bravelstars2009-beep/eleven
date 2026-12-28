@@ -82,8 +82,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({
       config: {
         configured: config.configured,
-        provider: config.activeProvider,
-        model: config.model,
+        engineName: 'Eleven AI',
       },
       actor: {
         role: staff.role,
@@ -93,7 +92,7 @@ export async function GET(req: NextRequest) {
       },
       conversations,
       activeConversationId,
-      messages,
+      messages: messages.map((m) => ({ ...m, model: null })),
     });
   } catch (err) {
     console.error('AI GET error:', err);
@@ -150,7 +149,7 @@ export async function POST(req: NextRequest) {
         content: result.reply,
         actions: result.actions,
         pendingConfirmation: result.pendingConfirmation,
-        model: result.model,
+        model: null,
         createdAt: new Date().toISOString(),
       },
       mutated: result.mutated,

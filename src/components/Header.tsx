@@ -1,8 +1,9 @@
 "use client";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useSession, signIn } from "next-auth/react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { IconBell, IconClose, IconDownload, IconSnowflake, IconTelegram } from "@/components/Icons";
+import { IconBell, IconClose, IconDownload, IconSnowflake, IconSparkles, IconTelegram } from "@/components/Icons";
 import { FestiveGarland, useFestivePaused } from "@/components/FestiveEffects";
 
 const VAPID_PUBLIC =
@@ -25,6 +26,7 @@ interface ClientInfo {
 }
 
 export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) {
+  const pathname = usePathname() || "";
   const { data: session } = useSession();
   const [clientMe, setClientMe] = useState<ClientInfo | null>(null);
   const [canInstall, setCanInstall] = useState(false);
@@ -253,11 +255,11 @@ export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) 
           </Link>
 
           <nav className="nav-links site-nav-desktop" aria-label="Основна навігація">
-            <Link href="/price" className="nav-link">Прайс</Link>
-            <Link href="/gallery" className="nav-link">Галерея</Link>
-            <Link href="/team" className="nav-link">Команда</Link>
+            <Link href="/price" className="nav-link" aria-current={pathname === "/price" ? "page" : undefined}>Прайс</Link>
+            <Link href="/gallery" className="nav-link" aria-current={pathname === "/gallery" ? "page" : undefined}>Галерея</Link>
+            <Link href="/team" className="nav-link" aria-current={pathname === "/team" ? "page" : undefined}>Команда</Link>
             {isSignedIn ? (
-              <Link href="/profile" className="nav-link">Профіль</Link>
+              <Link href="/profile" className="nav-link" aria-current={pathname === "/profile" ? "page" : undefined}>Профіль</Link>
             ) : (
               <button
                 type="button"
@@ -269,10 +271,16 @@ export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) 
               </button>
             )}
             {isStaff && !canOpenAdmin && (
-              <Link href="/staff" className="nav-link nav-link-accent">Мій кабінет</Link>
+              <Link href="/staff" className="nav-link nav-link-accent" aria-current={pathname === "/staff" ? "page" : undefined}>Мій кабінет</Link>
             )}
             {canOpenAdmin && (
-              <Link href="/admin" className="nav-link nav-link-accent">Панель</Link>
+              <Link href="/admin" className="nav-link nav-link-accent" aria-current={pathname === "/admin" ? "page" : undefined}>Панель</Link>
+            )}
+            {isStaff && (
+              <Link href="/ai" className="nav-link nav-link-ai" aria-current={pathname === "/ai" ? "page" : undefined}>
+                <IconSparkles size={12} />
+                <span>ШІ</span>
+              </Link>
             )}
           </nav>
 
@@ -317,11 +325,11 @@ export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) 
         </div>
 
         <nav className="nav-links site-nav-mobile" aria-label="Мобільна навігація">
-          <Link href="/price" className="nav-link">Прайс</Link>
-          <Link href="/gallery" className="nav-link">Галерея</Link>
-          <Link href="/team" className="nav-link">Команда</Link>
+          <Link href="/price" className="nav-link" aria-current={pathname === "/price" ? "page" : undefined}>Прайс</Link>
+          <Link href="/gallery" className="nav-link" aria-current={pathname === "/gallery" ? "page" : undefined}>Галерея</Link>
+          <Link href="/team" className="nav-link" aria-current={pathname === "/team" ? "page" : undefined}>Команда</Link>
           {isSignedIn ? (
-            <Link href="/profile" className="nav-link">Профіль</Link>
+            <Link href="/profile" className="nav-link" aria-current={pathname === "/profile" ? "page" : undefined}>Профіль</Link>
           ) : (
             <button
               type="button"
@@ -333,10 +341,16 @@ export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) 
             </button>
           )}
           {isStaff && !canOpenAdmin && (
-            <Link href="/staff" className="nav-link nav-link-accent">Мій кабінет</Link>
+            <Link href="/staff" className="nav-link nav-link-accent" aria-current={pathname === "/staff" ? "page" : undefined}>Мій кабінет</Link>
           )}
           {canOpenAdmin && (
-            <Link href="/admin" className="nav-link nav-link-accent">Панель</Link>
+            <Link href="/admin" className="nav-link nav-link-accent" aria-current={pathname === "/admin" ? "page" : undefined}>Панель</Link>
+          )}
+          {isStaff && (
+            <Link href="/ai" className="nav-link nav-link-ai" aria-current={pathname === "/ai" ? "page" : undefined}>
+              <IconSparkles size={11} />
+              <span>ШІ</span>
+            </Link>
           )}
         </nav>
       </header>
