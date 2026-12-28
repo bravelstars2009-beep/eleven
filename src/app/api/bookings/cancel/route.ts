@@ -35,7 +35,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Активний запис не знайдено' }, { status: 404 });
     }
 
-    notifyBookingCancelled(Number(result.rows[0].id)).catch((e) =>
+    await notifyBookingCancelled(Number(result.rows[0].id), { cancelledBy: 'Клієнт' }).catch((e) =>
       console.error('TG cancel notify failed:', e)
     );
 

@@ -107,7 +107,7 @@ export async function notifyNewBooking(bookingId: number, options?: { excludeCha
   const keyboard: InlineButton[][] = [
     [{ text: '📅 Розклад на цей день', callback_data: `cal:day:${b.barberid}:${b.date}` }],
     [
-      { text: '✅ Виконано', callback_data: `cal:bk:done:${b.id}` },
+      { text: '📋 Деталі запису', callback_data: `cal:bkinfo:${b.id}:${b.barberid}:${b.date}` },
       { text: '❌ Скасувати', callback_data: `cal:bk:cancel:${b.id}` },
     ],
   ];
@@ -115,12 +115,15 @@ export async function notifyNewBooking(bookingId: number, options?: { excludeCha
   return notifyStaff(lines.join('\n'), String(b.barberid), keyboard, options);
 }
 
-/** Сповіщення майстру та адмінам, коли клієнт скасовує свій запис на сайті. */
-export async function notifyBookingCancelled(bookingId: number) {
+/** Сповіщення майстру та адмінам, коли запис скасовано (клієнтом, адміном чи через ШІ). */
+export async function notifyBookingCancelled(
+  bookingId: number,
+  options?: { excludeChatId?: string | null; cancelledBy?: string }
+) {
   const { rows } = await pool.query(
     `SELECT b.*, COALESCE(t.phone, b.guest_phone) AS customer_phone, br.name AS barber_name
      FROM bookings b
-     LEFT JOIN telegram_links t ON t.email = b.customerEmail
+     LEFT JOIN telegram_links t ON lower(t.email) = lower(b.customerEmail)
      LEFT JOIN barbers br ON br.id::text = b.barberId
      WHERE b.id = $1`,
     [bookingId]
@@ -128,8 +131,9 @@ export async function notifyBookingCancelled(bookingId: number) {
   const b = rows[0];
   if (!b) return 0;
 
+  const who = options?.cancelledBy || 'Клієнт';
   const lines = [
-    `⚠️ <b>Клієнт скасував запис #${b.id}</b>`,
+    `⚠️ <b>${escapeHtml(who)} скасував(ла) запис #${b.id}</b>`,
     ``,
     `✂️ <b>Майстер:</b> ${escapeHtml(b.barber_name || `#${b.barberid}`)}`,
     `📅 <b>Дата:</b> ${escapeHtml(formatHumanDateUK(b.date))} о ${escapeHtml(b.timeslot)}`,
@@ -143,7 +147,7 @@ export async function notifyBookingCancelled(bookingId: number) {
     [{ text: '📅 Відкрити цей день', callback_data: `cal:day:${b.barberid}:${b.date}` }],
   ];
 
-  return notifyStaff(lines.join('\n'), String(b.barberid), keyboard);
+  return notifyStaff(lines.join('\n'), String(b.barberid), keyboard, options);
 }
 
 /** Нагадування за REMINDER_LEAD_MINUTES хвилин + точка на карті. */

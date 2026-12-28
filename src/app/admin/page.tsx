@@ -22,10 +22,11 @@ import { GalleryTab } from '@/components/admin/GalleryTab';
 import { SettingsTab } from '@/components/admin/SettingsTab';
 import { StaffTab } from '@/components/admin/StaffTab';
 import { BranchesTab } from '@/components/admin/BranchesTab';
+import { AiChatTab } from '@/components/admin/AiChatTab';
 import {
   IconGrid, IconCoins, IconCalendar, IconUsers, IconWallet, IconBox, IconStar,
   IconScissors, IconTag, IconImage, IconSettings, IconClose, IconBell,
-  IconAlert, IconRefresh, IconChart, IconMap,
+  IconAlert, IconRefresh, IconChart, IconMap, IconSparkles,
 } from '@/components/Icons';
 
 const DEFAULT_SETTINGS = {
@@ -38,6 +39,7 @@ const DEFAULT_SETTINGS = {
 /** Заголовок і підзаголовок для кожного розділу — щоб було зрозуміло, де ти. */
 const PAGES: Record<string, { title: string; subtitle: string }> = {
   dashboard: { title: 'Огляд', subtitle: 'Що відбувається сьогодні' },
+  ai: { title: 'ШІ-Асистент', subtitle: 'Автономне керування салоном з історією діалогів' },
   calendar: { title: 'Календар', subtitle: 'Закриття годин на конкретну дату та записи по телефону' },
   bookings: { title: 'Журнал записів', subtitle: 'Проведення візитів, статуси, історія' },
   clients: { title: 'Клієнти', subtitle: 'Картки, мітки, формули та історія візитів' },
@@ -118,11 +120,8 @@ export default function AdminPage() {
   };
 
   useEffect(() => {
-    if (status !== 'authenticated') {
-      if (status === 'unauthenticated') setMeLoaded(true);
-      return;
-    }
-    fetch('/api/staff/session')
+    if (status === 'loading') return;
+    fetch('/api/staff/session', { cache: 'no-store' })
       .then((r) => r.json())
       .then(setMe)
       .catch(() => setMe(null))
@@ -242,6 +241,7 @@ export default function AdminPage() {
       label: 'Робота',
       items: [
         { id: 'dashboard', label: 'Огляд', icon: <IconGrid size={17} />, perm: '*' },
+        { id: 'ai', label: 'ШІ-Асистент', icon: <IconSparkles size={17} />, perm: '*' },
         { id: 'calendar', label: 'Календар', icon: <IconCalendar size={17} />, perm: 'bookings.view.all' },
         { id: 'bookings', label: 'Журнал', icon: <IconCalendar size={17} />, perm: 'bookings.view.all', count: upcoming, alert: pendingClosure > 0 },
         { id: 'analytics', label: 'Аналітика', icon: <IconChart size={17} />, perm: 'finance.view' },
@@ -293,6 +293,15 @@ export default function AdminPage() {
 
   const content: Record<string, ReactNode> = {
     dashboard: <DashboardTab onNavigate={go} branch={branch} />,
+    ai: (
+      <AiChatTab
+        onMutated={() => {
+          loadCatalog();
+          loadBookings();
+        }}
+        onOpenSettings={allow('settings.manage') ? () => go('settings') : undefined}
+      />
+    ),
     calendar: <CalendarTab onBookingChanged={loadBookings} />,
     bookings: <BookingsTab bookings={bookings} barbers={barbers} pendingClosure={pendingClosure} onRefresh={loadBookings} />,
     clients: <ClientsTab barbers={barbers} />,

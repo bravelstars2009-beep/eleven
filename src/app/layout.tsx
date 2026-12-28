@@ -47,6 +47,8 @@ export default async function RootLayout({
   const email = settings.email || "hello@eleven.ua";
   const address = settings.address || "Україна, Валенберга 12";
   const festiveEnabled = (settings.festive_theme || "new_year") === "new_year";
+  const mapLat = settings.map_lat && /^-?\d+(\.\d+)?$/.test(String(settings.map_lat).trim()) ? String(settings.map_lat).trim() : "48.442420";
+  const mapLng = settings.map_lng && /^-?\d+(\.\d+)?$/.test(String(settings.map_lng).trim()) ? String(settings.map_lng).trim() : "22.716545";
 
   return (
     <html lang="uk" data-festive={festiveEnabled ? "new_year" : "none"} suppressHydrationWarning>
@@ -93,7 +95,7 @@ export default async function RootLayout({
                 </div>
                 <div className="footer-map-wrap">
                   <iframe
-                    src="https://maps.google.com/maps?q=48.442420,22.716545&t=&z=15&ie=UTF8&iwloc=&output=embed"
+                    src={`https://maps.google.com/maps?q=${mapLat},${mapLng}&t=&z=15&ie=UTF8&iwloc=&output=embed`}
                     width="100%"
                     height="100%"
                     style={{ border: 0 }}

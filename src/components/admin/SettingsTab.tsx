@@ -1,6 +1,6 @@
 "use client";
-import { useState } from 'react';
-import { IconMap, IconBell, IconTelegram, IconCheck } from '@/components/Icons';
+import { useEffect, useState } from 'react';
+import { IconMap, IconBell, IconTelegram, IconCheck, IconSparkles } from '@/components/Icons';
 
 const VAPID_PUBLIC =
   'BIaIjCGcaiJfKgttkCJk7Go4UPfCn3yx2Czl02L5QHkEOwJ9b0r4nxB5QZ-HKWEzki5owK1D5bTaRorqtVftpqc';
@@ -243,6 +243,8 @@ export function SettingsTab({
         </p>
       </div>
 
+      <AiSettingsCard />
+
       <WidgetCard barbers={barbers} />
 
       <button className="btn-primary" onClick={onSave} disabled={saving}>
@@ -338,6 +340,214 @@ function WidgetCard({ barbers }: { barbers: any[] }) {
           Відкрити віджет
         </a>
       </div>
+    </div>
+  );
+}
+
+/** Налаштування автономного ШІ-асистента (Google Gemini або OpenAI/OpenRouter). */
+function AiSettingsCard() {
+  const [provider, setProvider] = useState<'auto' | 'gemini' | 'openai'>('auto');
+  const [model, setModel] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
+  const [geminiApiKey, setGeminiApiKey] = useState('');
+  const [openaiApiKey, setOpenaiApiKey] = useState('');
+  const [status, setStatus] = useState<{
+    configured: boolean;
+    activeProvider: string | null;
+    model: string;
+    gemini: { configured: boolean; source: string };
+    openai: { configured: boolean; source: string };
+  } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const load = async () => {
+    try {
+      const res = await fetch('/api/admin/ai/config', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = await res.json();
+      setStatus(d);
+      setProvider(d.preferredProvider || 'auto');
+      setModel(d.model || '');
+      setBaseUrl(d.baseUrl || '');
+    } catch {
+      /* silent */
+    }
+  };
+
+  useEffect(() => {
+    load();
+  }, []);
+
+  const saveConfig = async () => {
+    setSaving(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          provider,
+          model,
+          baseUrl,
+          geminiApiKey: geminiApiKey.trim() || undefined,
+          openaiApiKey: openaiApiKey.trim() || undefined,
+        }),
+      });
+      const d = await res.json();
+      if (!res.ok) {
+        setFeedback({ ok: false, text: d.error || 'Не вдалося зберегти' });
+        return;
+      }
+      setStatus(d);
+      setGeminiApiKey('');
+      setOpenaiApiKey('');
+      setFeedback({ ok: true, text: 'Налаштування ШІ збережено (ключ зберігається закрито в БД).' });
+    } catch {
+      setFeedback({ ok: false, text: 'Помилка мережі' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/ai/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'test' }),
+      });
+      const d = await res.json();
+      if (d.ok) {
+        setFeedback({ ok: true, text: `Працює! ${d.provider} (${d.model}) відповів: ${d.reply}` });
+      } else {
+        setFeedback({ ok: false, text: d.error || 'Перевірка не пройшла' });
+      }
+    } catch {
+      setFeedback({ ok: false, text: 'Помилка мережі при перевірці' });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <div className="card">
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+        <div className="card-title" style={{ marginBottom: 0 }}>
+          <IconSparkles size={16} /> ШІ-асистент (Telegram + панель)
+        </div>
+        {status?.configured ? (
+          <span className="badge ok">✓ Активний ({status.activeProvider}: {status.model})</span>
+        ) : (
+          <span className="badge warn">Потрібен API-ключ</span>
+        )}
+      </div>
+
+      <p className="card-hint" style={{ marginBottom: 14 }}>
+        Керує графіком, годинами, днями, послугами та прайсом прямо з Telegram-бота і вкладки «ШІ-Асистент».
+        Ключ можна задати через змінні середовища на Render (<code>GEMINI_API_KEY</code> або{' '}
+        <code>OPENAI_API_KEY</code>) або ввести нижче — він запишеться в закриту таблицю{' '}
+        <code>server_secrets</code> і ніколи не повертається в браузер.
+      </p>
+
+      <div className="form-row">
+        <div className="form-field">
+          <label htmlFor="ai-provider-select">Провайдер</label>
+          <select
+            id="ai-provider-select"
+            className="field"
+            value={provider}
+            onChange={(e) => setProvider(e.target.value as 'auto' | 'gemini' | 'openai')}
+          >
+            <option value="auto">Авто (спершу Gemini, потім OpenAI)</option>
+            <option value="gemini">Google Gemini (AI Studio)</option>
+            <option value="openai">OpenAI / OpenRouter / сумісний API</option>
+          </select>
+        </div>
+        <div className="form-field">
+          <label htmlFor="ai-model-input">Модель</label>
+          <input
+            id="ai-model-input"
+            className="field"
+            placeholder={provider === 'openai' ? 'gpt-4o-mini' : 'gemini-2.5-flash'}
+            value={model}
+            onChange={(e) => setModel(e.target.value)}
+          />
+        </div>
+      </div>
+
+      <div className="form-row">
+        <div className="form-field">
+          <label htmlFor="ai-gemini-key">
+            Google Gemini API Key{' '}
+            {status?.gemini.configured && (
+              <span className="badge ok" style={{ marginLeft: 6 }}>
+                Задано ({status.gemini.source === 'env' ? 'Render env' : 'БД'})
+              </span>
+            )}
+          </label>
+          <input
+            id="ai-gemini-key"
+            type="password"
+            className="field"
+            autoComplete="new-password"
+            placeholder={status?.gemini.configured ? '•••••••• (введіть новий, щоб замінити)' : 'AQ... або AIza...'}
+            value={geminiApiKey}
+            onChange={(e) => setGeminiApiKey(e.target.value)}
+          />
+        </div>
+
+        <div className="form-field">
+          <label htmlFor="ai-openai-key">
+            OpenAI / OpenRouter API Key (необовʼязково){' '}
+            {status?.openai.configured && (
+              <span className="badge ok" style={{ marginLeft: 6 }}>
+                Задано ({status.openai.source === 'env' ? 'Render env' : 'БД'})
+              </span>
+            )}
+          </label>
+          <input
+            id="ai-openai-key"
+            type="password"
+            className="field"
+            autoComplete="new-password"
+            placeholder={status?.openai.configured ? '•••••••• (введіть новий, щоб замінити)' : 'sk-...'}
+            value={openaiApiKey}
+            onChange={(e) => setOpenaiApiKey(e.target.value)}
+          />
+        </div>
+      </div>
+
+      {provider === 'openai' && (
+        <div className="form-field" style={{ marginBottom: 14 }}>
+          <label htmlFor="ai-base-url">Base URL (для OpenRouter / Groq, порожньо = OpenAI)</label>
+          <input
+            id="ai-base-url"
+            className="field"
+            placeholder="https://openrouter.ai/api/v1"
+            value={baseUrl}
+            onChange={(e) => setBaseUrl(e.target.value)}
+          />
+        </div>
+      )}
+
+      <div className="row-actions" style={{ marginTop: 6 }}>
+        <button type="button" className="mini-btn active" onClick={saveConfig} disabled={saving}>
+          {saving ? 'Збереження…' : 'Зберегти налаштування ШІ'}
+        </button>
+        <button type="button" className="mini-btn" onClick={testConnection} disabled={testing}>
+          {testing ? 'Перевіряю…' : 'Перевірити підключення'}
+        </button>
+      </div>
+
+      {feedback && (
+        <p className="card-hint" style={{ marginTop: 10, color: feedback.ok ? 'var(--ok)' : 'var(--danger)' }}>
+          {feedback.text}
+        </p>
+      )}
     </div>
   );
 }

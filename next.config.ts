@@ -8,9 +8,6 @@ const COMMON_SECURITY_HEADERS = [
 ];
 
 const nextConfig: NextConfig = {
-  typescript: {
-    ignoreBuildErrors: true,
-  },
   async headers() {
     return [
       {

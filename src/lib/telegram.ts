@@ -112,6 +112,10 @@ export function editMessageText(chatId: string, messageId: number, text: string,
   });
 }
 
+export function sendChatAction(chatId: string, action: 'typing' = 'typing') {
+  return call('sendChatAction', { chat_id: chatId, action });
+}
+
 /** Telegram-чат клієнта за його поштою (прив'язка робиться під час верифікації). */
 export async function chatIdForEmail(email: string): Promise<string | null> {
   if (!email) return null;

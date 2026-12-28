@@ -118,20 +118,18 @@ export default function ProfilePage() {
         if (bookingsRes.stats) setStats(bookingsRes.stats);
         if (avatarRes.avatarUrl) setCustomAvatar(avatarRes.avatarUrl);
 
-        if (session?.user?.email) {
-          fetch("/api/staff/session")
-            .then((r) => r.json())
-            .then((st) => {
-              if (cancelled || !st.signedIn) return setStaffLink(null);
-              const adminPerms = ["bookings.view.all", "clients.view", "payroll.view.all", "inventory.view"];
-              if (st.permissions?.some((p: string) => adminPerms.includes(p))) {
-                setStaffLink({ href: "/admin", label: "Панель керування" });
-              } else if (st.permissions?.length) {
-                setStaffLink({ href: "/staff", label: "Мій кабінет співробітника" });
-              }
-            })
-            .catch(() => setStaffLink(null));
-        }
+        fetch("/api/staff/session", { cache: "no-store" })
+          .then((r) => r.json())
+          .then((st) => {
+            if (cancelled || !st.signedIn) return setStaffLink(null);
+            const adminPerms = ["bookings.view.all", "clients.view", "payroll.view.all", "inventory.view"];
+            if (st.permissions?.some((p: string) => adminPerms.includes(p))) {
+              setStaffLink({ href: "/admin", label: "Панель керування" });
+            } else if (st.permissions?.length) {
+              setStaffLink({ href: "/staff", label: "Мій кабінет співробітника" });
+            }
+          })
+          .catch(() => setStaffLink(null));
       } finally {
         if (!cancelled) setLoading(false);
       }

@@ -4,7 +4,7 @@ import { ensureSchema } from '@/lib/schema';
 import { currentStaff, requirePerm } from '@/lib/auth';
 import { gradeRate, toNumber } from '@/lib/money';
 import { normalizePhoneDigits, normalizeUsername } from '@/lib/slots';
-import { BOT_USERNAME, resolveTelegramChatId, sendMessage, escapeHtml } from '@/lib/telegram';
+import { BOT_USERNAME, resolveTelegramChatId, sendMessage, sendReplyKeyboard, escapeHtml } from '@/lib/telegram';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,23 +20,23 @@ export async function GET() {
     return NextResponse.json({
       botUsername: BOT_USERNAME,
       barbers: result.rows.map((b) => {
-        const base = {
+        const publicFields = {
           id: b.id,
           name: b.name,
           title: b.title,
           image_base64: b.image_base64,
           days_off: b.days_off,
           time_slots: b.time_slots,
+          branch_id: b.branch_id ? Number(b.branch_id) : null,
+        };
+        if (!isStaff) return publicFields;
+        return {
+          ...publicFields,
           grade: b.grade || 'junior',
           commission_rate: toNumber(b.commission_rate, 35),
           deduct_materials: b.deduct_materials !== false,
           fixed_salary: toNumber(b.fixed_salary),
           goods_commission_rate: toNumber(b.goods_commission_rate),
-          branch_id: b.branch_id ? Number(b.branch_id) : null,
-        };
-        if (!isStaff) return base;
-        return {
-          ...base,
           telegram_id: b.telegram_id || '',
           telegram_phone: b.telegram_phone || '',
           telegram_username: b.telegram_username || '',
@@ -208,13 +208,22 @@ export async function PUT(req: NextRequest) {
 
     const res = await sendMessage(
       String(barber.telegram_id),
-      `✅ <b>Тест сповіщень Eleven Barbershop</b>\n\nПривіт, ${escapeHtml(barber.name)}! Ваші сповіщення про нові записи та керування календарем працюють.\n\nНатисніть /menu, щоб відкрити панель керування графіком.`,
+      `✅ <b>Тест сповіщень Eleven Barbershop</b>\n\nПривіт, ${escapeHtml(barber.name)}! Ваші сповіщення про нові записи, панель керування календарем та ШІ-асистент активні.\n\nНатисніть /menu або просто напишіть мені, наприклад: «Закрий 11:45 у вівторок».`,
       [[{ text: '🗓 Відкрити календар', callback_data: `cal:home:${barber.id}` }]]
     );
 
     if (!res?.ok) {
       return NextResponse.json({ error: 'Бот не зміг доставити повідомлення. Переконайтеся, що майстер натиснув Start у боті.' }, { status: 400 });
     }
+    await sendReplyKeyboard(
+      String(barber.telegram_id),
+      `💈 Панель майстра активовано. Користуйтесь кнопками внизу або пишіть запити вільним текстом ШІ-асистенту.`,
+      [
+        [{ text: '📅 Сьогодні' }, { text: '📆 Завтра' }],
+        [{ text: '🗓 Календар' }, { text: '📞 Запис по телефону' }],
+        [{ text: '🤖 ШІ-Асистент' }],
+      ]
+    ).catch(() => {});
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error('Barbers PUT error:', error);

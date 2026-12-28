@@ -1,4 +1,4 @@
-import pool, { dbReady } from './db';
+import pool, { ensureBaseDB } from './db';
 
 /**
  * Схема бек-офісу: CRM, зарплати, склад (технологічні карти), відгуки, лог сповіщень.
@@ -167,10 +167,6 @@ const DDL = `
   );
   CREATE INDEX IF NOT EXISTS idx_sale_items ON product_sale_items (sale_id);
 
-  /* Прив'язка руху по касі до продажу, щоб скасування повертало гроші */
-  ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS sale_id INTEGER;
-  CREATE INDEX IF NOT EXISTS idx_tx_sale ON cash_transactions (sale_id);
-
   /* ─── Склад: рух товару (прихід / списання / інвентаризація) ─── */
   CREATE TABLE IF NOT EXISTS inventory_moves (
     id SERIAL PRIMARY KEY,
@@ -238,7 +234,9 @@ const DDL = `
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
   );
   ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS payroll_entry_id INTEGER;
+  ALTER TABLE cash_transactions ADD COLUMN IF NOT EXISTS sale_id INTEGER;
   CREATE INDEX IF NOT EXISTS idx_tx_payroll ON cash_transactions (payroll_entry_id);
+  CREATE INDEX IF NOT EXISTS idx_tx_sale ON cash_transactions (sale_id);
   CREATE INDEX IF NOT EXISTS idx_tx_account_date ON cash_transactions (account_id, date);
   CREATE INDEX IF NOT EXISTS idx_tx_shift ON cash_transactions (shift_id);
   CREATE UNIQUE INDEX IF NOT EXISTS idx_tx_booking_service
@@ -477,12 +475,51 @@ const DDL = `
     expires_at TIMESTAMP NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_tg_auth_exp ON telegram_auth_tokens (expires_at);
+
+  /* ─── ШІ-асистент: чати, історія повідомлень та підтвердження небезпечних дій ─── */
+  CREATE TABLE IF NOT EXISTS ai_conversations (
+    id SERIAL PRIMARY KEY,
+    owner_key TEXT NOT NULL,
+    channel TEXT NOT NULL DEFAULT 'web',
+    title TEXT NOT NULL DEFAULT 'Новий чат',
+    actor_email TEXT,
+    actor_role TEXT,
+    barber_id TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_conv_owner ON ai_conversations (owner_key, updated_at DESC);
+
+  CREATE TABLE IF NOT EXISTS ai_messages (
+    id SERIAL PRIMARY KEY,
+    conversation_id INTEGER NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+    role TEXT NOT NULL,
+    content TEXT NOT NULL,
+    actions_json TEXT,
+    pending_action_json TEXT,
+    model TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_msg_conv ON ai_messages (conversation_id, id ASC);
+
+  CREATE TABLE IF NOT EXISTS ai_pending_confirmations (
+    token TEXT PRIMARY KEY,
+    owner_key TEXT NOT NULL,
+    conversation_id INTEGER REFERENCES ai_conversations(id) ON DELETE CASCADE,
+    tool_name TEXT NOT NULL,
+    args_json TEXT NOT NULL,
+    summary TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_confirm_exp ON ai_pending_confirmations (expires_at);
 `;
 
 export async function ensureSchema(): Promise<void> {
   if (!ready) {
     ready = (async () => {
-      await dbReady; // базові таблиці мають існувати до ALTER TABLE нижче
+      await ensureBaseDB(); // базові таблиці мають існувати до ALTER TABLE нижче
       await pool.query(DDL);
       // Підтягуємо в CRM усіх, хто вже записувався або підтвердив Telegram.
       await pool.query(`
@@ -572,6 +609,49 @@ export async function ensureSchema(): Promise<void> {
         WHERE st.barber_id = br.id::text
           AND (br.telegram_id IS NULL OR br.telegram_id = '')
       `).catch(() => {});
+
+      /* Автоприв'язка telegram_id майстрів за збігом номера телефону в telegram_links */
+      await pool.query(`
+        UPDATE barbers br
+        SET telegram_id = tl.telegramId
+        FROM telegram_links tl
+        WHERE (br.telegram_id IS NULL OR br.telegram_id = '')
+          AND length(regexp_replace(COALESCE(br.telegram_phone, ''), '\\D', '', 'g')) >= 9
+          AND right(regexp_replace(COALESCE(tl.phone, ''), '\\D', '', 'g'), 9) =
+              right(regexp_replace(COALESCE(br.telegram_phone, ''), '\\D', '', 'g'), 9)
+      `).catch(() => {});
+
+      /* Одноразова синхронізація прайсу Катерини з Вікторією, якщо у Катерини ще немає персональних послуг */
+      await (async () => {
+        const { rows: done } = await pool.query(
+          `SELECT 1 FROM site_settings WHERE key = 'migration_kateryna_price_v1' LIMIT 1`
+        );
+        if (done.length > 0) return;
+
+        const { rows: barbers } = await pool.query(`SELECT id, name FROM barbers`);
+        const viktoriya = barbers.find((b) => /віктор|виктор/i.test(String(b.name || '')));
+        const kateryna = barbers.find((b) => /катерин|екатерин/i.test(String(b.name || '')));
+        if (viktoriya && kateryna) {
+          const { rows: katSvcs } = await pool.query(
+            `SELECT count(*)::int AS n FROM services WHERE barber_id = $1`,
+            [String(kateryna.id)]
+          );
+          if ((katSvcs[0]?.n || 0) === 0) {
+            await pool.query(
+              `INSERT INTO services (name, price, description, duration, category, barber_id, image_url)
+               SELECT name, price, description, duration, category, $1, image_url
+               FROM services
+               WHERE barber_id = $2
+               ORDER BY id ASC`,
+              [String(kateryna.id), String(viktoriya.id)]
+            );
+          }
+          await pool.query(
+            `INSERT INTO site_settings (key, value) VALUES ('migration_kateryna_price_v1', 'done')
+             ON CONFLICT (key) DO NOTHING`
+          );
+        }
+      })().catch((e) => console.error('Kateryna price sync skipped:', e));
     })().catch((err) => {
       ready = null;
       throw err;

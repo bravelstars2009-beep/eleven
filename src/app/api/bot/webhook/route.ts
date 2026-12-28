@@ -6,6 +6,7 @@ import {
   sendReplyKeyboard,
   sendContactKeyboard,
   sendMessageRemovingKeyboard,
+  sendChatAction,
   answerCallback,
   editMessageText,
   escapeHtml,
@@ -13,12 +14,17 @@ import {
   type InlineButton,
   type ReplyKeyboardButton,
 } from '@/lib/telegram';
-import { saveRating, saveReviewComment, notifyNewBooking } from '@/lib/notifications';
+import { saveRating, saveReviewComment, notifyNewBooking, notifyBookingCancelled } from '@/lib/notifications';
 import { upsertClient } from '@/lib/crm';
 import { branchOfBarber } from '@/lib/branches';
 import { salonNow } from '@/lib/clock';
 import { getServerSecret, safeTokenEqual } from '@/lib/secrets';
-import { formatUAH, parsePrice } from '@/lib/money';
+import { calcPayout, formatUAH, parsePrice, round2, toNumber } from '@/lib/money';
+import { isRole, type Role } from '@/lib/roles';
+import { writeOffBooking, alertLowStock } from '@/lib/inventory';
+import { recordTransaction, defaultAccountId } from '@/lib/finance';
+import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
+import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
   formatHumanDateUK,
@@ -44,6 +50,10 @@ const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'vp4886408@gmail.com,eleven.ba
 
 interface BotActor {
   isAdmin: boolean;
+  role: Role;
+  email: string;
+  name: string;
+  branchId: number | null;
   ownBarberId: string | null;
   defaultBarberId: string | null;
   barbers: { id: string; name: string; title: string }[];
@@ -55,13 +65,28 @@ function staffReplyKeyboard(actor: BotActor): ReplyKeyboardButton[][] {
     [{ text: '🗓 Календар' }, { text: '📞 Запис по телефону' }],
   ];
   if (actor.isAdmin && actor.barbers.length > 1) {
-    rows.push([{ text: '👥 Майстри' }]);
+    rows.push([{ text: '👥 Майстри' }, { text: '🤖 ШІ-Асистент' }]);
+  } else {
+    rows.push([{ text: '🤖 ШІ-Асистент' }]);
   }
   return rows;
 }
 
-/** Визначає, чи є Telegram-користувач майстром або адміністратором салону, та підхоплює прив'язку за @username. */
-async function resolveBotActor(chatId: string, from?: { username?: string }): Promise<BotActor | null> {
+function toAiActor(chatId: string, actor: BotActor): AiActorContext {
+  return {
+    ownerKey: `tg:${chatId}`,
+    email: actor.email || `tg-${chatId}@telegram.local`,
+    name: actor.name || 'Співробітник',
+    role: actor.role,
+    barberId: actor.ownBarberId,
+    branchId: actor.branchId,
+    channel: 'telegram',
+    telegramChatId: chatId,
+  };
+}
+
+/** Визначає, чи є Telegram-користувач майстром або адміністратором салону, та підхоплює прив'язку за @username або телефоном. */
+async function resolveBotActor(chatId: string, from?: { username?: string; first_name?: string; last_name?: string }): Promise<BotActor | null> {
   const uname = normalizeUsername(from?.username);
 
   // Зберігаємо актуальний username у telegram_links, якщо запис існує
@@ -85,10 +110,10 @@ async function resolveBotActor(chatId: string, from?: { username?: string }): Pr
   }
 
   const [{ rows: allBarbers }, { rows: linkedLinks }, { rows: staffRows }] = await Promise.all([
-    db.query(`SELECT id, name, title, telegram_id FROM barbers ORDER BY id ASC`),
-    db.query(`SELECT email FROM telegram_links WHERE telegramId = $1`, [chatId]),
+    db.query(`SELECT id, name, title, telegram_id, telegram_phone, branch_id FROM barbers ORDER BY id ASC`),
+    db.query(`SELECT email, phone FROM telegram_links WHERE telegramId = $1`, [chatId]),
     db.query(
-      `SELECT st.role, st.barber_id
+      `SELECT st.email, st.name, st.role, st.barber_id, st.branch_id
        FROM staff st
        JOIN telegram_links tl ON lower(tl.email) = lower(st.email)
        WHERE tl.telegramId = $1 AND st.active = true`,
@@ -96,12 +121,36 @@ async function resolveBotActor(chatId: string, from?: { username?: string }): Pr
     ),
   ]);
 
-  const emails = linkedLinks.map((r) => String(r.email || '').toLowerCase());
+  const emails = linkedLinks.map((r) => String(r.email || '').toLowerCase()).filter(Boolean);
+  const linkedPhoneTails = linkedLinks
+    .map((r) => normalizePhoneDigits(r.phone))
+    .filter((d) => d.length >= 9)
+    .map((d) => d.slice(-9));
+
   const isOwnerEmail = emails.some((e) => ADMIN_EMAILS.includes(e));
+  const topStaff = staffRows[0] || null;
   const isStaffAdmin = staffRows.some((r) => ['owner', 'admin', 'manager'].includes(String(r.role)));
   const isAdmin = isOwnerEmail || isStaffAdmin;
 
-  const directBarber = allBarbers.find((b) => String(b.telegram_id || '').trim() === chatId);
+  let directBarber = allBarbers.find((b) => String(b.telegram_id || '').trim() === chatId);
+
+  // Автопривʼязка за номером телефону (напр., якщо майстер уже був у telegram_links до додавання номера в «Майстри»)
+  if (!directBarber && linkedPhoneTails.length > 0) {
+    directBarber = allBarbers.find((b) => {
+      const bDigits = normalizePhoneDigits(b.telegram_phone);
+      return bDigits.length >= 9 && linkedPhoneTails.includes(bDigits.slice(-9));
+    });
+    if (directBarber) {
+      await db
+        .query(
+          `UPDATE barbers SET telegram_id = $1, telegram_username = COALESCE(NULLIF(telegram_username, ''), $2)
+           WHERE id = $3`,
+          [chatId, uname || null, directBarber.id]
+        )
+        .catch(() => {});
+    }
+  }
+
   const staffBarberId = staffRows.find((r) => r.barber_id)?.barber_id;
   const ownBarberId = directBarber
     ? String(directBarber.id)
@@ -121,6 +170,10 @@ async function resolveBotActor(chatId: string, from?: { username?: string }): Pr
 
   if (!isAdmin && !ownBarberId) return null;
 
+  let role: Role = 'master';
+  if (isOwnerEmail) role = 'owner';
+  else if (topStaff && isRole(topStaff.role)) role = topStaff.role;
+
   const visibleBarbers = isAdmin
     ? allBarbers.map((b) => ({ id: String(b.id), name: b.name, title: b.title || '' }))
     : allBarbers
@@ -132,7 +185,25 @@ async function resolveBotActor(chatId: string, from?: { username?: string }): Pr
       ? ownBarberId
       : visibleBarbers[0]?.id || null;
 
-  return { isAdmin, ownBarberId, defaultBarberId, barbers: visibleBarbers };
+  const tgFullName = `${from?.first_name || ''} ${from?.last_name || ''}`.trim();
+  const displayName = directBarber?.name || topStaff?.name || tgFullName || 'Співробітник';
+  const email = topStaff?.email || emails[0] || `tg-${chatId}@telegram.local`;
+  const branchId = topStaff?.branch_id
+    ? Number(topStaff.branch_id)
+    : directBarber?.branch_id
+    ? Number(directBarber.branch_id)
+    : null;
+
+  return {
+    isAdmin,
+    role,
+    email,
+    name: displayName,
+    branchId,
+    ownBarberId,
+    defaultBarberId,
+    barbers: visibleBarbers,
+  };
 }
 
 function canAccessBarber(actor: BotActor, barberId: string): boolean {
@@ -1018,7 +1089,7 @@ async function handleCallback(query: any) {
       const action = parts[2]; // done | noshow | cancel
       const bookingId = Number(parts[3]);
       const { rows } = await db.query(
-        `SELECT b.*, br.name AS barber_name FROM bookings b
+        `SELECT b.*, br.name AS barber_name, br.commission_rate, br.deduct_materials FROM bookings b
          LEFT JOIN barbers br ON br.id::text = b.barberId WHERE b.id = $1`,
         [bookingId]
       );
@@ -1030,27 +1101,105 @@ async function handleCallback(query: any) {
 
       if (action === 'cancel') {
         await db.query(`UPDATE bookings SET status = 'cancelled' WHERE id = $1`, [bookingId]);
-        if (bk.status === 'active' && bk.customeremail) {
-          notifyClient(
-            bk.customeremail,
-            `<b>Ваш візит скасовано</b>\n\n${escapeHtml(bk.date)} о ${escapeHtml(bk.timeslot)}\n` +
-              `${escapeHtml(bk.servicename || 'Послуга')}\n\nЯкщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
-          ).catch(() => {});
+        if (bk.status === 'active') {
+          await Promise.all([
+            bk.customeremail
+              ? notifyClient(
+                  bk.customeremail,
+                  `<b>Ваш візит скасовано</b>\n\n${escapeHtml(bk.date)} о ${escapeHtml(bk.timeslot)}\n` +
+                    `${escapeHtml(bk.servicename || 'Послуга')}\n\nЯкщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
+                ).catch(() => {})
+              : Promise.resolve(),
+            notifyBookingCancelled(bookingId, {
+              excludeChatId: chatId,
+              cancelledBy: actor.isAdmin ? 'Адміністратор' : 'Майстер',
+            }).catch(() => {}),
+          ]);
         }
         await answerCallback(query.id, `❌ Запис #${bookingId} скасовано, час вільний`);
       } else if (action === 'noshow') {
         await db.query(`UPDATE bookings SET status = 'no_show' WHERE id = $1`, [bookingId]);
         await answerCallback(query.id, `🚫 Запис #${bookingId}: клієнт не прийшов`);
       } else if (action === 'done') {
+        const revenue = parsePrice(bk.serviceprice);
+        const writeOff = await writeOffBooking(bookingId, undefined, `tg:${chatId}`).catch(() => ({
+          materialCost: 0,
+          lines: [],
+          skipped: true,
+        }));
+        const materialCost = writeOff.skipped ? toNumber(bk.material_cost) : writeOff.materialCost;
+        const rate = toNumber(bk.commission_rate, 35);
+        const payout = calcPayout({
+          revenue,
+          materialCost,
+          rate,
+          deductMaterials: bk.deduct_materials !== false,
+        });
+        const accountId = await defaultAccountId().catch(() => null);
         await db.query(
-          `UPDATE bookings SET status = 'completed', completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP) WHERE id = $1`,
-          [bookingId]
+          `UPDATE bookings
+           SET status = 'completed',
+               final_price = COALESCE(final_price, $1),
+               material_cost = $2,
+               payout_amount = $3,
+               payout_rate = $4,
+               completed_at = COALESCE(completed_at, CURRENT_TIMESTAMP),
+               payment_account_id = COALESCE(payment_account_id, $5),
+               payment_method = COALESCE(payment_method, 'cash')
+           WHERE id = $6`,
+          [payout.revenue, materialCost, payout.payout, rate, accountId, bookingId]
         );
-        await answerCallback(query.id, `✅ Запис #${bookingId} позначено виконаним`);
+        if (accountId && revenue > 0) {
+          await recordTransaction({
+            accountId,
+            direction: 'income',
+            amount: revenue,
+            categoryKey: 'service',
+            bookingId,
+            barberId: String(bk.barberid),
+            note: `${bk.servicename || 'Послуга'} — ${bk.customername}`,
+            author: `tg:${chatId}`,
+          }).catch(() => {});
+        }
+        await alertLowStock().catch(() => {});
+        await answerCallback(
+          query.id,
+          `✅ Запис #${bookingId} проведено (${round2(revenue)} грн, виплата ${round2(payout.payout)} грн)`
+        );
       }
 
       const view = await buildDayView(actor, String(bk.barberid), bk.date);
       if (messageId) await editMessageText(chatId, messageId, view.text, view.keyboard);
+      return;
+    }
+  }
+
+  // ─── Підтвердження / скасування дій ШІ-асистента та скидання історії ───
+  if (data.startsWith('ai:')) {
+    const actor = await resolveBotActor(chatId, query.from);
+    if (!actor) {
+      await answerCallback(query.id, 'Доступ лише для майстрів та адміністраторів', true);
+      return;
+    }
+
+    const [, subCmd, token] = data.split(':');
+    if (subCmd === 'reset') {
+      await clearTelegramHistory(`tg:${chatId}`);
+      await answerCallback(query.id, 'Історію ШІ-чату очищено');
+      await sendMessage(chatId, '🧹 <b>Історію ШІ-асистента очищено.</b> Можете починати новий діалог.');
+      return;
+    }
+
+    if ((subCmd === 'confirm' || subCmd === 'cancel') && token) {
+      await answerCallback(query.id, subCmd === 'confirm' ? 'Виконую…' : 'Скасовую…');
+      const res = await resolvePendingConfirmation(token, [`tg:${chatId}`], subCmd, toAiActor(chatId, actor));
+      if (messageId) {
+        await editMessageText(chatId, messageId, escapeHtml(res.reply)).catch(() =>
+          sendMessage(chatId, escapeHtml(res.reply))
+        );
+      } else {
+        await sendMessage(chatId, escapeHtml(res.reply));
+      }
       return;
     }
   }
@@ -1352,10 +1501,19 @@ export async function POST(request: Request) {
            WHERE token = $5`,
           [chatId, String(link.email), name, String(link.phone), token]
         );
-        await sendMessage(
-          chatId,
-          `✅ <b>Вхід на сайт підтверджено!</b>\n\nПовертайтеся в браузер — ваш профіль Eleven Barbershop уже відкрито.`
-        );
+        const loginActor = await resolveBotActor(chatId, from).catch(() => null);
+        if (loginActor) {
+          await sendReplyKeyboard(
+            chatId,
+            `✅ <b>Вхід на сайт підтверджено!</b>\n\nПовертайтеся в браузер — ваш кабінет Eleven Barbershop уже відкрито. Панель керування та ШІ-асистент активні нижче.`,
+            staffReplyKeyboard(loginActor)
+          );
+        } else {
+          await sendMessage(
+            chatId,
+            `✅ <b>Вхід на сайт підтверджено!</b>\n\nПовертайтеся в браузер — ваш профіль Eleven Barbershop уже відкрито.`
+          );
+        }
         return NextResponse.json({ ok: true });
       }
 
@@ -1408,8 +1566,17 @@ export async function POST(request: Request) {
     // ─── Перевіряємо, чи це майстер / адмін ───
     const actor = await resolveBotActor(chatId, from);
 
+    const STAFF_MENU_BUTTONS = [
+      '📅 Сьогодні',
+      '📆 Завтра',
+      '🗓 Календар',
+      '📞 Запис по телефону',
+      '👥 Майстри',
+      '🤖 ШІ-Асистент',
+    ];
+
     // ─── Очікування введення імені/телефону для запису по телефону ───
-    if (actor && text && !text.startsWith('/') && !['📅 Сьогодні', '📆 Завтра', '🗓 Календар', '📞 Запис по телефону', '👥 Майстри'].includes(text)) {
+    if (actor && text && !text.startsWith('/') && !STAFF_MENU_BUTTONS.includes(text)) {
       const { rows: stateRows } = await db.query(
         `SELECT payload FROM bot_state
          WHERE telegram_id = $1 AND state = 'awaiting_phone_booking'
@@ -1425,50 +1592,122 @@ export async function POST(request: Request) {
     }
 
     // ─── Команди та кнопки панелі майстра / адміна ───
-    if (actor && actor.defaultBarberId) {
+    if (actor) {
       const today = salonNow().date;
 
-      if (text === '/menu' || text === '/panel' || text === '/start') {
-        await sendReplyKeyboard(
+      if (text === '🤖 ШІ-Асистент' || text === '/ai') {
+        const examples = actor.isAdmin
+          ? `• <i>«11:45 закрий будь ласка у вівторок для Лілії»</i>\n` +
+            `• <i>«На 30 число закрий день для Катерини»</i>\n` +
+            `• <i>«Відкрий усі дні»</i>\n` +
+            `• <i>«Додай послугу Укладка 350 грн 30 хв»</i>\n` +
+            `• <i>«Зміни ціну дитячої стрижки на 650 грн»</i>\n` +
+            `• <i>«Яка виручка і скільки записів на сьогодні?»</i>`
+          : `• <i>«11:45 закрий будь ласка у вівторок»</i>\n` +
+            `• <i>«На 30 число закрий день»</i>\n` +
+            `• <i>«Відкрий усі дні»</i>\n` +
+            `• <i>«Хто записаний до мене на завтра?»</i>\n` +
+            `• <i>«Запиши Олега +380991234567 на завтра о 15:00»</i>\n` +
+            `• <i>«Скільки я заробив(ла) за цей місяць?»</i>`;
+
+        await sendMessage(
           chatId,
-          `💈 <b>Панель керування Eleven Barbershop</b>\n\n` +
-            `Користуйтеся кнопками нижче, щоб переглядати записи, закривати години на конкретну дату або вносити записи по телефону без переходу на сайт.`,
-          staffReplyKeyboard(actor)
+          `🤖 <b>ШІ-Асистент Eleven Barbershop</b>\n\n` +
+            `Просто пишіть будь-які команди звичайним текстом прямо сюди — я сам виконаю їх у базі та відповім.\n\n` +
+            `<b>Приклади:</b>\n${examples}\n\n` +
+            `<i>Небезпечні дії (видалення послуг, скасування записів клієнтів) запитають підтвердження кнопкою.</i>`,
+          [[{ text: '🧹 Очистити історію діалогу', callback_data: 'ai:reset' }]]
         );
-        const view = await buildDayView(actor, actor.defaultBarberId, today);
-        await sendMessage(chatId, view.text, view.keyboard);
         return NextResponse.json({ ok: true });
       }
 
-      if (text === '📅 Сьогодні' || text === '/today') {
-        const view = await buildDayView(actor, actor.defaultBarberId, today);
-        await sendMessage(chatId, view.text, view.keyboard);
+      if (text === '/ai_clear' || text === '/reset_ai') {
+        await clearTelegramHistory(`tg:${chatId}`);
+        await sendMessage(chatId, '🧹 Історію діалогу з ШІ-асистентом очищено.');
         return NextResponse.json({ ok: true });
       }
 
-      if (text === '📆 Завтра' || text === '/tomorrow') {
-        const view = await buildDayView(actor, actor.defaultBarberId, shiftDateISO(today, 1));
-        await sendMessage(chatId, view.text, view.keyboard);
-        return NextResponse.json({ ok: true });
+      if (actor.defaultBarberId) {
+        if (text === '/menu' || text === '/panel' || text === '/start') {
+          await sendReplyKeyboard(
+            chatId,
+            `💈 <b>Панель керування Eleven Barbershop</b>\n\n` +
+              `Користуйтеся кнопками нижче або <b>просто напишіть повідомлення ШІ-асистенту</b> (наприклад: «11:45 закрий у вівторок» або «на 30 закрий день»).`,
+            staffReplyKeyboard(actor)
+          );
+          const view = await buildDayView(actor, actor.defaultBarberId, today);
+          await sendMessage(chatId, view.text, view.keyboard);
+          return NextResponse.json({ ok: true });
+        }
+
+        if (text === '📅 Сьогодні' || text === '/today') {
+          const view = await buildDayView(actor, actor.defaultBarberId, today);
+          await sendMessage(chatId, view.text, view.keyboard);
+          return NextResponse.json({ ok: true });
+        }
+
+        if (text === '📆 Завтра' || text === '/tomorrow') {
+          const view = await buildDayView(actor, actor.defaultBarberId, shiftDateISO(today, 1));
+          await sendMessage(chatId, view.text, view.keyboard);
+          return NextResponse.json({ ok: true });
+        }
+
+        if (text === '🗓 Календар' || text === '/calendar') {
+          const view = await buildMonthCalendarView(actor, actor.defaultBarberId, today.slice(0, 7));
+          await sendMessage(chatId, view.text, view.keyboard);
+          return NextResponse.json({ ok: true });
+        }
+
+        if (text === '📞 Запис по телефону') {
+          const view = await buildPhoneTimeView(actor.defaultBarberId, today);
+          await sendMessage(chatId, view.text, view.keyboard);
+          return NextResponse.json({ ok: true });
+        }
+
+        if (text === '👥 Майстри' && actor.isAdmin) {
+          const keyboard: InlineButton[][] = actor.barbers.map((b) => [
+            { text: `✂️ ${b.name} (${b.title})`, callback_data: `cal:day:${b.id}:${today}` },
+          ]);
+          await sendMessage(chatId, `👥 <b>Оберіть майстра для перегляду календаря:</b>`, keyboard);
+          return NextResponse.json({ ok: true });
+        }
       }
 
-      if (text === '🗓 Календар' || text === '/calendar') {
-        const view = await buildMonthCalendarView(actor, actor.defaultBarberId, today.slice(0, 7));
-        await sendMessage(chatId, view.text, view.keyboard);
-        return NextResponse.json({ ok: true });
-      }
+      // ─── Автономний ШІ-асистент на будь-який вільний текст майстра або адміна ───
+      if (text && !text.startsWith('/')) {
+        await sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+          const result = await runAiTurn({
+            actor: toAiActor(chatId, actor),
+            message: text,
+          });
+          const actionFooter =
+            result.actions.filter((a) => a.mutated).length > 0
+              ? `\n\n<i>Виконано: ${escapeHtml(
+                  result.actions
+                    .filter((a) => a.mutated)
+                    .map((a) => a.label)
+                    .join(' · ')
+                )}</i>`
+              : '';
 
-      if (text === '📞 Запис по телефону') {
-        const view = await buildPhoneTimeView(actor.defaultBarberId, today);
-        await sendMessage(chatId, view.text, view.keyboard);
-        return NextResponse.json({ ok: true });
-      }
+          const keyboard: InlineButton[][] | undefined = result.pendingConfirmation
+            ? [
+                [
+                  { text: '✅ Підтвердити', callback_data: `ai:confirm:${result.pendingConfirmation.token}` },
+                  { text: '❌ Скасувати', callback_data: `ai:cancel:${result.pendingConfirmation.token}` },
+                ],
+              ]
+            : undefined;
 
-      if (text === '👥 Майстри' && actor.isAdmin) {
-        const keyboard: InlineButton[][] = actor.barbers.map((b) => [
-          { text: `✂️ ${b.name} (${b.title})`, callback_data: `cal:day:${b.id}:${today}` },
-        ]);
-        await sendMessage(chatId, `👥 <b>Оберіть майстра для перегляду календаря:</b>`, keyboard);
+          await sendMessage(chatId, `${escapeHtml(result.reply)}${actionFooter}`, keyboard);
+        } catch (err: any) {
+          console.error('Telegram AI error:', err);
+          await sendMessage(
+            chatId,
+            `⚠️ <b>ШІ-асистент:</b> ${escapeHtml(err?.message || 'Тимчасова помилка. Спробуйте ще раз.')}`
+          );
+        }
         return NextResponse.json({ ok: true });
       }
     }
@@ -1519,7 +1758,7 @@ export async function POST(request: Request) {
     await sendMessage(
       chatId,
       actor
-        ? `Натисніть /menu, щоб відкрити панель керування календарем і записами.`
+        ? `Натисніть /menu, щоб відкрити панель керування календарем, або просто напишіть команду ШІ-асистенту.`
         : `Я бот запису Eleven Barbershop.\n\n/my — ваші записи\n\nЗаписатись онлайн: ${SITE_URL}`
     );
     return NextResponse.json({ ok: true });

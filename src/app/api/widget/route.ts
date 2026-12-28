@@ -170,36 +170,68 @@ export async function POST(req: NextRequest) {
     }
 
     const safeName = String(name).trim().slice(0, 100);
+    const reqStartMins = h * 60 + m;
+    const branchId = await branchOfBarber(barberId);
 
-    const { rows: created } = await pool.query(
-      `INSERT INTO bookings
-         (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status,
-          serviceId, serviceName, servicePrice, duration, endTime, source, guest_phone, branch_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, 'widget', $12, $13)
-       RETURNING id`,
-      [
-        String(barberId),
-        date,
-        normSlot,
-        safeName,
-        email,
-        ip,
-        verifiedServiceId,
-        resolvedName,
-        resolvedPrice,
-        dur,
-        endTime,
-        normalized,
-        await branchOfBarber(barberId),
-      ]
-    );
+    const pgClient = await pool.connect();
+    let createdId: number;
+    try {
+      await pgClient.query('BEGIN');
+      await pgClient.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`booking:${String(barberId)}:${date}`]);
+
+      const { rows: overlapRows } = await pgClient.query(
+        `SELECT timeSlot, duration FROM bookings
+         WHERE barberId = $1 AND date = $2 AND status IN ('active', 'completed')`,
+        [String(barberId), date]
+      );
+      const hasOverlap = overlapRows.some((b) => {
+        const [bh, bm] = String(b.timeslot || '00:00').split(':').map(Number);
+        const bStart = (bh || 0) * 60 + (bm || 0);
+        const bEnd = bStart + (Number(b.duration) || 60);
+        return reqStartMins < bEnd && endMinutes > bStart;
+      });
+      if (hasOverlap) {
+        await pgClient.query('ROLLBACK');
+        return NextResponse.json({ error: 'Цей час щойно зайняли. Оберіть інший.' }, { status: 409 });
+      }
+
+      const { rows: created } = await pgClient.query(
+        `INSERT INTO bookings
+           (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status,
+            serviceId, serviceName, servicePrice, duration, endTime, source, guest_phone, branch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, 'widget', $12, $13)
+         RETURNING id`,
+        [
+          String(barberId),
+          date,
+          normSlot,
+          safeName,
+          email,
+          ip,
+          verifiedServiceId,
+          resolvedName,
+          resolvedPrice,
+          dur,
+          endTime,
+          normalized,
+          branchId,
+        ]
+      );
+      createdId = created[0].id;
+      await pgClient.query('COMMIT');
+    } catch (txErr) {
+      await pgClient.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      pgClient.release();
+    }
 
     await upsertClient(email, safeName, normalized).catch((e) => console.error('CRM upsert failed:', e));
-    notifyNewBooking(created[0].id).catch((e) => console.error('TG widget notify failed:', e));
+    notifyNewBooking(createdId).catch((e) => console.error('TG widget notify failed:', e));
 
     return NextResponse.json({
       success: true,
-      id: created[0].id,
+      id: createdId,
       message: 'Записали. Адміністратор зателефонує для підтвердження.',
     });
   } catch (err) {

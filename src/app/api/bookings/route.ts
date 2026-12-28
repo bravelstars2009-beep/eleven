@@ -189,28 +189,61 @@ export async function POST(request: Request) {
     const endH = Math.floor(reqEndMins / 60);
     const endM = reqEndMins % 60;
     const endTimeStr = `${endH.toString().padStart(2, '0')}:${endM.toString().padStart(2, '0')}`;
+    const branchId = await branchOfBarber(barberId);
 
-    const insertRes = await db.query(
-      `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, guest_phone, branch_id)
-       VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
-      [
-        barberId,
-        date,
-        timeSlot,
-        customerName,
-        customerEmail,
-        ipAddress,
-        verifiedServiceId,
-        serviceName,
-        servicePrice,
-        dur,
-        endTimeStr,
-        client.phone || null,
-        await branchOfBarber(barberId),
-      ]
-    );
+    // Атомарна перевірка + вставка під advisory lock (захист від подвійного запису на один слот)
+    const pgClient = await db.connect();
+    let bookingId: number;
+    try {
+      await pgClient.query('BEGIN');
+      await pgClient.query(`SELECT pg_advisory_xact_lock(hashtext($1))`, [`booking:${barberId}:${date}`]);
 
-    const bookingId = insertRes.rows[0].id;
+      const { rows: overlapRows } = await pgClient.query(
+        `SELECT timeSlot, duration FROM bookings
+         WHERE barberId = $1 AND date = $2 AND status IN ('active', 'completed')`,
+        [barberId, date]
+      );
+      const hasOverlap = overlapRows.some((b) => {
+        const [bh, bm] = String(b.timeslot || '00:00').split(':').map(Number);
+        const bStart = (bh || 0) * 60 + (bm || 0);
+        const bEnd = bStart + (Number(b.duration) || 60);
+        return reqStartMins < bEnd && reqEndMins > bStart;
+      });
+      if (hasOverlap) {
+        await pgClient.query('ROLLBACK');
+        return NextResponse.json(
+          { error: 'Цей час щойно зайняли. Оберіть інший слот.' },
+          { status: 409 }
+        );
+      }
+
+      const insertRes = await pgClient.query(
+        `INSERT INTO bookings (barberId, date, timeSlot, customerName, customerEmail, ipAddress, status, serviceId, serviceName, servicePrice, duration, endTime, guest_phone, branch_id)
+         VALUES ($1, $2, $3, $4, $5, $6, 'active', $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+        [
+          barberId,
+          date,
+          timeSlot,
+          customerName,
+          customerEmail,
+          ipAddress,
+          verifiedServiceId,
+          serviceName,
+          servicePrice,
+          dur,
+          endTimeStr,
+          client.phone || null,
+          branchId,
+        ]
+      );
+      bookingId = insertRes.rows[0].id;
+      await pgClient.query('COMMIT');
+    } catch (txErr) {
+      await pgClient.query('ROLLBACK').catch(() => {});
+      throw txErr;
+    } finally {
+      pgClient.release();
+    }
 
     await upsertClient(customerEmail, customerName, client.phone || undefined).catch((e) =>
       console.error('CRM upsert failed:', e)

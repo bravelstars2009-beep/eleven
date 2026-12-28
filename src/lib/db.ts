@@ -4,6 +4,13 @@ const pool = new Pool({
   connectionString: process.env.DATABASE_URL,
 });
 
+// Захист від падіння Node-процесу на Render, якщо Neon закриває неактивне зʼєднання
+pool.on('error', (err) => {
+  console.error('Unexpected PostgreSQL pool error:', err);
+});
+
+let initPromise: Promise<void> | null = null;
+
 // Создаем таблицу бронирований, если она не существует
 const initDB = async () => {
   try {
@@ -53,10 +60,30 @@ const initDB = async () => {
         image_base64 TEXT
       );
       ALTER TABLE barbers ADD COLUMN IF NOT EXISTS days_off TEXT;
+      ALTER TABLE barbers ADD COLUMN IF NOT EXISTS time_slots TEXT;
 
       CREATE TABLE IF NOT EXISTS user_profiles (
         email TEXT PRIMARY KEY,
         avatar_base64 TEXT
+      );
+
+      CREATE TABLE IF NOT EXISTS gallery (
+        id SERIAL PRIMARY KEY,
+        type TEXT NOT NULL,
+        src TEXT NOT NULL,
+        title TEXT DEFAULT '',
+        subtitle TEXT DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE TABLE IF NOT EXISTS push_subscriptions (
+        id SERIAL PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'client',
+        endpoint TEXT UNIQUE NOT NULL,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
       );
 
       CREATE TABLE IF NOT EXISTS services (
@@ -109,12 +136,21 @@ const initDB = async () => {
 
     console.log('Database initialized successfully');
   } catch (err) {
+    initPromise = null;
     console.error('Database Init Error:', err);
+    throw err;
   }
 };
 
+export function ensureBaseDB(): Promise<void> {
+  if (!initPromise) {
+    initPromise = initDB();
+  }
+  return initPromise;
+}
+
 // Базові таблиці створюються один раз на процес. Розширена схема бек-офісу
 // (src/lib/schema.ts) чекає на завершення цієї ініціалізації.
-export const dbReady = initDB();
+export const dbReady = process.env.DATABASE_URL ? ensureBaseDB().catch(() => {}) : Promise.resolve();
 
 export default pool;

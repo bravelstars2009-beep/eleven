@@ -69,15 +69,15 @@ export function Header({ festiveEnabled = true }: { festiveEnabled?: boolean }) 
   }, [fetchClientMe, session]);
 
   useEffect(() => {
-    if (!session) {
+    if (!isSignedIn) {
       setStaff(null);
       return;
     }
-    fetch("/api/staff/session")
+    fetch("/api/staff/session", { cache: "no-store" })
       .then((r) => r.json())
       .then((data) => setStaff(data.signedIn ? data : null))
       .catch(() => setStaff(null));
-  }, [session]);
+  }, [isSignedIn, session, clientMe]);
 
   useEffect(() => {
     const handleInstallable = () => setCanInstall(true);

@@ -281,8 +281,8 @@ export async function getBarberDayState(
     };
   });
 
-  const activeBookings = bookings.filter((b) => b.status === 'active');
-  const bookedIntervals = activeBookings.map((b) => ({
+  const occupiedBookings = bookings.filter((b) => b.status === 'active' || b.status === 'completed');
+  const bookedIntervals = occupiedBookings.map((b) => ({
     start: timeToMins(b.timeSlot),
     end: timeToMins(b.timeSlot) + b.duration,
     booking: b,

@@ -16,6 +16,7 @@ import {
   returnAbonementVisit,
 } from '@/lib/loyalty';
 import { notifyClient, escapeHtml } from '@/lib/telegram';
+import { notifyBookingCancelled } from '@/lib/notifications';
 
 export const dynamic = 'force-dynamic';
 
@@ -115,6 +116,9 @@ export async function PATCH(req: NextRequest) {
     );
     const booking = rows[0];
     if (!booking) return NextResponse.json({ error: 'Запис не знайдено' }, { status: 404 });
+    if (admin.branchId && booking.branch_id && Number(booking.branch_id) !== Number(admin.branchId)) {
+      return NextResponse.json({ error: 'Немає доступу до запису іншої філії' }, { status: 403 });
+    }
 
     // Повертаємо матеріали на склад і знімаємо оплату з каси,
     // якщо візит більше не вважається виконаним
@@ -183,6 +187,9 @@ export async function PATCH(req: NextRequest) {
           cashPart = 0;
         }
       } catch (err: any) {
+        if (!writeOff.skipped) {
+          await revertWriteOff(Number(id), admin.email).catch((e) => console.error('Write-off rollback failed:', e));
+        }
         return NextResponse.json({ error: err?.message || 'Не вдалося провести оплату' }, { status: 400 });
       }
 
@@ -232,12 +239,15 @@ export async function PATCH(req: NextRequest) {
       ]);
 
       if (status === 'cancelled' && booking.status === 'active') {
-        await notifyClient(
-          booking.customeremail,
-          `<b>Ваш візит скасовано</b>\n\n${escapeHtml(booking.date)} о ${escapeHtml(booking.timeslot)}\n` +
-            `${escapeHtml(booking.servicename || 'Послуга')}\n\n` +
-            `Якщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
-        ).catch(() => {});
+        await Promise.all([
+          notifyClient(
+            booking.customeremail,
+            `<b>Ваш візит скасовано</b>\n\n${escapeHtml(booking.date)} о ${escapeHtml(booking.timeslot)}\n` +
+              `${escapeHtml(booking.servicename || 'Послуга')}\n\n` +
+              `Якщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
+          ).catch(() => {}),
+          notifyBookingCancelled(Number(id), { cancelledBy: 'Адміністратор' }).catch(() => {}),
+        ]);
       }
     }
 
@@ -313,9 +323,29 @@ export async function DELETE(req: NextRequest) {
     const id = sp.get('id');
     if (!id) return NextResponse.json({ error: 'Missing ID' }, { status: 400 });
 
-    // Повертаємо матеріали і знімаємо оплату, щоб видалення не «з'їдало» склад і касу
+    const { rows: existingRows } = await pool.query(
+      `SELECT id, status, branch_id, payment_method, payment_ref, customerEmail, date, timeSlot, serviceName
+       FROM bookings WHERE id = $1`,
+      [id]
+    );
+    const existing = existingRows[0];
+    if (!existing) return NextResponse.json({ error: 'Запис не знайдено' }, { status: 404 });
+    if (admin.branchId && existing.branch_id && Number(existing.branch_id) !== Number(admin.branchId)) {
+      return NextResponse.json({ error: 'Немає доступу до запису іншої філії' }, { status: 403 });
+    }
+
+    if (existing.status === 'active') {
+      await notifyBookingCancelled(Number(id), { cancelledBy: 'Адміністратор (видалено)' }).catch(() => {});
+    }
+
+    // Повертаємо матеріали, касу та оплату лояльністю, щоб видалення не «з'їдало» облік
     await revertWriteOff(Number(id), admin.email).catch(() => {});
     await removeBookingIncome(Number(id)).catch(() => {});
+    await refundBalance(Number(id), admin.email).catch(() => {});
+    await refundCertificate(Number(id)).catch(() => {});
+    if (existing.payment_method === 'abonement' && existing.payment_ref) {
+      await returnAbonementVisit(Number(existing.payment_ref)).catch(() => {});
+    }
     await pool.query(`DELETE FROM notification_log WHERE booking_id = $1`, [id]);
     await pool.query(`DELETE FROM bookings WHERE id = $1`, [id]);
 

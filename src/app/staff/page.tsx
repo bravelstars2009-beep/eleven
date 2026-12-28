@@ -13,8 +13,10 @@ import {
   IconAlert,
   IconNote,
   IconLock,
+  IconSparkles,
 } from '@/components/Icons';
 import { CalendarTab } from '@/components/admin/CalendarTab';
+import { AiChatTab } from '@/components/admin/AiChatTab';
 
 function money(n: number) {
   return `${Number(n || 0).toLocaleString('uk-UA', { maximumFractionDigits: 2 })} грн`;
@@ -45,7 +47,7 @@ export default function StaffPage() {
   const [data, setData] = useState<any>(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<'calendar' | 'schedule' | 'money' | 'reviews'>('calendar');
+  const [tab, setTab] = useState<'calendar' | 'ai' | 'schedule' | 'money' | 'reviews'>('calendar');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -66,8 +68,7 @@ export default function StaffPage() {
   }, [from, to]);
 
   useEffect(() => {
-    if (status === 'authenticated') load();
-    if (status === 'unauthenticated') setLoading(false);
+    if (status !== 'loading') load();
   }, [status, load]);
 
   if (status === 'loading' || (loading && !data && !error)) {
@@ -80,17 +81,22 @@ export default function StaffPage() {
     );
   }
 
-  if (status === 'unauthenticated') {
+  if (error === 'unauthorized' && status === 'unauthenticated') {
     return (
       <main>
         <div className="container admin-shell" style={{ maxWidth: 520 }}>
           <h1 className="admin-title">Кабінет співробітника</h1>
           <p className="card-hint" style={{ margin: '16px 0 24px' }}>
-            Увійдіть тим Google-акаунтом, який власник додав у розділі «Доступи».
+            Увійдіть через <strong>Telegram</strong> (кнопка «Увійти» у шапці сайту, якщо ваш номер вказано в картці майстра) або через Google-акаунт, який власник додав у розділі «Доступи».
           </p>
-          <button className="btn-google" onClick={() => signIn('google')}>
-            Увійти через Google
-          </button>
+          <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+            <button className="btn-google" onClick={() => signIn('google')}>
+              Увійти через Google
+            </button>
+            <Link href="/">
+              <button className="header-btn">На головну</button>
+            </Link>
+          </div>
         </div>
       </main>
     );
@@ -103,11 +109,10 @@ export default function StaffPage() {
           <h1 className="admin-title">Доступ не налаштовано</h1>
           <div className="card" style={{ marginTop: 20 }}>
             <div className="card-title">
-              <IconAlert size={16} /> Акаунт {session?.user?.email} не в команді
+              <IconAlert size={16} /> Акаунт {session?.user?.email || 'поточної сесії'} не в команді
             </div>
             <p className="card-hint">
-              Попросіть власника відкрити «Панель керування» → «Доступи», додати цю пошту та
-              обрати роль. Для майстра ще треба вказати, до якої картки майстра належить акаунт.
+              Попросіть власника додати ваш номер телефону в картку майстра («Майстри») або пошту в розділі «Доступи».
             </p>
           </div>
           <Link href="/" className="nav-link" style={{ display: 'inline-block', marginTop: 20 }}>
@@ -218,6 +223,9 @@ export default function StaffPage() {
           <button className={`admin-tab ${tab === 'calendar' ? 'active' : ''}`} onClick={() => setTab('calendar')}>
             <IconLock size={15} /> Календар і години
           </button>
+          <button className={`admin-tab ${tab === 'ai' ? 'active' : ''}`} onClick={() => setTab('ai')}>
+            <IconSparkles size={15} /> ШІ-Асистент
+          </button>
           <button className={`admin-tab ${tab === 'schedule' ? 'active' : ''}`} onClick={() => setTab('schedule')}>
             <IconCalendar size={15} /> Найближчі візити
             <span className="admin-tab-count">{data?.upcoming?.length ?? 0}</span>
@@ -233,6 +241,10 @@ export default function StaffPage() {
 
         {tab === 'calendar' && (
           <CalendarTab lockedBarberId={data?.profile?.barberId} onBookingChanged={load} />
+        )}
+
+        {tab === 'ai' && (
+          <AiChatTab compact onMutated={load} />
         )}
 
         {tab === 'schedule' && (

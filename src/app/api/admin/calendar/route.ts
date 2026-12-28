@@ -6,7 +6,7 @@ import { can } from '@/lib/roles';
 import { salonNow } from '@/lib/clock';
 import { branchOfBarber } from '@/lib/branches';
 import { upsertClient } from '@/lib/crm';
-import { notifyNewBooking } from '@/lib/notifications';
+import { notifyNewBooking, notifyBookingCancelled } from '@/lib/notifications';
 import { notifyClient, escapeHtml } from '@/lib/telegram';
 import {
   getBarberDayState,
@@ -263,12 +263,16 @@ export async function POST(req: NextRequest) {
 
       await pool.query(`UPDATE bookings SET status = $1 WHERE id = $2`, [nextStatus, bookingId]);
 
-      if (nextStatus === 'cancelled' && bk.status === 'active' && !String(bk.customeremail).endsWith('@phone.local')) {
-        notifyClient(
-          bk.customeremail,
-          `<b>Ваш візит скасовано</b>\n\n${escapeHtml(bk.date)} о ${escapeHtml(bk.timeslot)}\n` +
-            `${escapeHtml(bk.servicename || 'Послуга')}\n\nЯкщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
-        ).catch(() => {});
+      if (nextStatus === 'cancelled' && bk.status === 'active') {
+        const who = staff.role === 'master' ? 'Майстер' : 'Адміністратор';
+        await Promise.all([
+          notifyClient(
+            bk.customeremail,
+            `<b>Ваш візит скасовано</b>\n\n${escapeHtml(bk.date)} о ${escapeHtml(bk.timeslot)}\n` +
+              `${escapeHtml(bk.servicename || 'Послуга')}\n\nЯкщо це помилка — зателефонуйте нам або запишіться знову на сайті.`
+          ).catch(() => {}),
+          notifyBookingCancelled(bookingId, { cancelledBy: who }).catch(() => {}),
+        ]);
       }
       feedback = nextStatus === 'cancelled' ? `Запис #${bookingId} скасовано` : `Запис #${bookingId}: неявка`;
     } else {
