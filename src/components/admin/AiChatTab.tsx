@@ -67,6 +67,17 @@ interface QuickChip {
   text: string;
 }
 
+interface SubscriptionInfo {
+  active: boolean;
+  expired: boolean;
+  paused: boolean;
+  unlimited: boolean;
+  until: string | null;
+  untilFormatted: string | null;
+  daysLeft: number | null;
+  message: string | null;
+}
+
 const ADMIN_WELCOME_PROMPTS = [
   { title: 'Закрити точний час', text: 'Закрий 11:45 у вівторок для Лілії' },
   { title: 'Закрити цілий день', text: 'На 30 число закрий день для Катерини' },
@@ -170,6 +181,7 @@ export function AiChatTab({
   standalone?: boolean;
 }) {
   const [configured, setConfigured] = useState(true);
+  const [subscription, setSubscription] = useState<SubscriptionInfo | null>(null);
   const [actor, setActor] = useState<{ role: string; roleLabel: string; name: string } | null>(null);
   const [conversations, setConversations] = useState<ConversationItem[]>([]);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -239,6 +251,24 @@ export function AiChatTab({
   }, [cleanupAudioResources]);
 
   const GENERIC_AI_ERR = 'Eleven AI тимчасово недоступний. Будь ласка, попередьте @MitsuSane.';
+  const SUB_EXPIRED_ERR =
+    'Підписка на Eleven AI завершилась. Для продовження доступу оплатіть наступний місяць та зверніться до @MitsuSane.';
+
+  const subBlocked = subscription !== null && !subscription.active;
+  const canUseAi = configured && !subBlocked;
+
+  const markSubExpired = useCallback((msg?: string) => {
+    setSubscription((prev) => ({
+      active: false,
+      expired: true,
+      paused: prev?.paused ?? false,
+      unlimited: false,
+      until: prev?.until ?? null,
+      untilFormatted: prev?.untilFormatted ?? null,
+      daysLeft: prev?.daysLeft ?? -1,
+      message: msg || SUB_EXPIRED_ERR,
+    }));
+  }, []);
 
   const loadChat = useCallback(async (convId?: number | null) => {
     setLoading(true);
@@ -252,6 +282,7 @@ export function AiChatTab({
         return;
       }
       setConfigured(Boolean(data.config?.configured));
+      setSubscription(data.config?.subscription || null);
       setActor(data.actor || null);
       setConversations(data.conversations || []);
       setActiveId(data.activeConversationId ?? null);
@@ -275,6 +306,7 @@ export function AiChatTab({
           return;
         }
         setConfigured(Boolean(data.config?.configured));
+        setSubscription(data.config?.subscription || null);
         setActor(data.actor || null);
         setConversations(data.conversations || []);
         setActiveId(data.activeConversationId ?? null);
@@ -355,7 +387,7 @@ export function AiChatTab({
 
   const sendMessage = async (textOverride?: string) => {
     const text = (textOverride ?? input).trim();
-    if (!text || sending) return;
+    if (!text || sending || !canUseAi) return;
 
     setInput('');
     setError(null);
@@ -383,6 +415,9 @@ export function AiChatTab({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 402 || data.subscriptionExpired) {
+          markSubExpired(data.error);
+        }
         setError(data.error || GENERIC_AI_ERR);
         setMessages((prev) => prev.filter((m) => m.id !== optimisticUser.id));
         setInput(text);
@@ -411,7 +446,7 @@ export function AiChatTab({
   };
 
   const handleQuickChip = (chip: QuickChip) => {
-    if (!configured || sending) return;
+    if (!canUseAi || sending) return;
     if (chip.mode === 'send') {
       sendMessage(chip.text);
       return;
@@ -427,7 +462,7 @@ export function AiChatTab({
   };
 
   const handleConfirmation = async (token: string, decision: 'confirm' | 'cancel') => {
-    if (confirmingToken) return;
+    if (confirmingToken || (decision === 'confirm' && subBlocked)) return;
     setConfirmingToken(token);
     setError(null);
     try {
@@ -438,6 +473,9 @@ export function AiChatTab({
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 402 || data.subscriptionExpired) {
+          markSubExpired(data.error);
+        }
         setError(data.error || GENERIC_AI_ERR);
         return;
       }
@@ -519,7 +557,7 @@ export function AiChatTab({
   }, [cleanupAudioResources]);
 
   const startVoiceInput = async () => {
-    if (sending || voiceState !== 'idle' || !configured) return;
+    if (sending || voiceState !== 'idle' || !canUseAi) return;
     setError(null);
     voiceCancelledRef.current = false;
 
@@ -570,6 +608,9 @@ export function AiChatTab({
             });
             const data = await res.json();
             if (!res.ok) {
+              if (res.status === 402 || data.subscriptionExpired) {
+                markSubExpired(data.error);
+              }
               setError(data.error || GENERIC_AI_ERR);
               return;
             }
@@ -822,9 +863,9 @@ export function AiChatTab({
           </div>
 
           <div className="ai-topbar-right">
-            <span className={`ai-live-pill ${configured ? 'on' : 'off'}`}>
+            <span className={`ai-live-pill ${canUseAi ? 'on' : 'off'}`}>
               <span className="ai-live-dot" aria-hidden="true" />
-              <span>{configured ? 'Онлайн' : 'Не підключено'}</span>
+              <span>{subBlocked ? 'Підписка завершена' : configured ? 'Онлайн' : 'Не підключено'}</span>
             </span>
             <button
               type="button"
@@ -847,7 +888,37 @@ export function AiChatTab({
           </div>
         </div>
 
-        {!configured && (
+        {subBlocked ? (
+          <div className="ai-banner-warn ai-banner-sub" role="alert">
+            <IconAlert size={16} />
+            <div style={{ flex: 1 }}>
+              <strong>
+                {subscription?.paused ? 'Доступ до Eleven AI призупинено.' : 'Підписка на Eleven AI завершилась.'}
+              </strong>{' '}
+              Для продовження доступу оплатіть наступний місяць та зверніться до{' '}
+              <a
+                href="https://t.me/MitsuSane"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ai-support-link"
+              >
+                @MitsuSane
+              </a>
+              .
+              {subscription?.untilFormatted && !subscription.paused && (
+                <span className="ai-sub-date"> (діяла до {subscription.untilFormatted})</span>
+              )}
+            </div>
+            <a
+              href="https://t.me/MitsuSane"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mini-btn active"
+            >
+              Написати @MitsuSane
+            </a>
+          </div>
+        ) : !configured ? (
           <div className="ai-banner-warn" role="alert">
             <IconAlert size={16} />
             <div style={{ flex: 1 }}>
@@ -875,7 +946,7 @@ export function AiChatTab({
               </button>
             )}
           </div>
-        )}
+        ) : null}
 
         <div className="ai-messages-wrap">
           <div ref={scrollerRef} className="ai-messages" onScroll={handleScroll}>
@@ -899,7 +970,7 @@ export function AiChatTab({
                       type="button"
                       className="ai-prompt-card"
                       onClick={() => sendMessage(p.text)}
-                      disabled={sending || !configured}
+                      disabled={sending || !canUseAi}
                     >
                       <span className="ai-prompt-card-title">{p.title}</span>
                       <span className="ai-prompt-card-text">«{p.text}»</span>
@@ -940,7 +1011,7 @@ export function AiChatTab({
                             <button
                               type="button"
                               className="mini-btn active"
-                              disabled={confirmingToken === m.pendingConfirmation.token}
+                              disabled={confirmingToken === m.pendingConfirmation.token || subBlocked}
                               onClick={() => handleConfirmation(m.pendingConfirmation!.token, 'confirm')}
                             >
                               {confirmingToken === m.pendingConfirmation.token ? 'Виконую…' : 'Підтвердити дію'}
@@ -1044,7 +1115,7 @@ export function AiChatTab({
                   type="button"
                   className="ai-quick-chip"
                   onClick={() => handleQuickChip(chip)}
-                  disabled={sending || !configured}
+                  disabled={sending || !canUseAi}
                 >
                   {chip.label}
                 </button>
@@ -1105,20 +1176,22 @@ export function AiChatTab({
                   className="ai-textarea"
                   rows={1}
                   placeholder={
-                    isMaster
-                      ? 'Напишіть або надиктуйте задачу… наприклад: «11:45 закрий у вівторок»'
-                      : 'Напишіть або надиктуйте… «Закрий 11:45 у вівторок» або «Зміни ціну»'
+                    subBlocked
+                      ? 'Підписка Eleven AI завершилась — для продовження зверніться до @MitsuSane'
+                      : isMaster
+                        ? 'Напишіть або надиктуйте задачу… наприклад: «11:45 закрий у вівторок»'
+                        : 'Напишіть або надиктуйте… «Закрий 11:45 у вівторок» або «Зміни ціну»'
                   }
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
-                  disabled={sending}
+                  disabled={sending || !canUseAi}
                 />
                 <button
                   type="button"
                   className="ai-mic-btn"
                   onClick={startVoiceInput}
-                  disabled={sending || !configured}
+                  disabled={sending || !canUseAi}
                   aria-label="Голосовий ввід"
                   title="Надиктувати голосом"
                 >
@@ -1127,7 +1200,7 @@ export function AiChatTab({
                 <button
                   type="submit"
                   className="ai-send-fab"
-                  disabled={sending || !input.trim()}
+                  disabled={sending || !canUseAi || !input.trim()}
                   aria-label="Надіслати повідомлення"
                   title="Надіслати"
                 >

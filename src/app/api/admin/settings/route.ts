@@ -28,7 +28,11 @@ export async function GET() {
   try {
     const result = await pool.query(`SELECT key, value FROM site_settings`);
     const settings: Record<string, string> = { ...DEFAULTS };
-    for (const row of result.rows) settings[row.key] = row.value;
+    for (const row of result.rows) {
+      if (WRITABLE.includes(row.key)) {
+        settings[row.key] = row.value;
+      }
+    }
     return NextResponse.json(settings);
   } catch (error) {
     console.error('Settings GET error:', error);

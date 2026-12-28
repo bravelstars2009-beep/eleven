@@ -11,6 +11,7 @@ import {
   runAiTurn,
 } from '@/lib/ai/agent';
 import { AI_GENERIC_ERROR, AiReportedError, getAiConfigSummary, notifyDevAiError } from '@/lib/ai/provider';
+import { AiSubscriptionExpiredError, getAiSubscriptionStatus } from '@/lib/ai/subscription';
 import type { AiActorContext } from '@/lib/ai/tools';
 
 export const dynamic = 'force-dynamic';
@@ -68,7 +69,11 @@ export async function GET(req: NextRequest) {
     const sp = new URL(req.url).searchParams;
     const requestedId = sp.get('conversationId') ? Number(sp.get('conversationId')) : null;
 
-    const [config, conversations] = await Promise.all([getAiConfigSummary(), listConversations(allKeys)]);
+    const [config, subscription, conversations] = await Promise.all([
+      getAiConfigSummary(),
+      getAiSubscriptionStatus({ notifyDev: true }),
+      listConversations(allKeys),
+    ]);
 
     const activeConversationId =
       requestedId && conversations.some((c) => c.id === requestedId)
@@ -83,6 +88,16 @@ export async function GET(req: NextRequest) {
       config: {
         configured: config.configured,
         engineName: 'Eleven AI',
+        subscription: {
+          active: subscription.active,
+          expired: subscription.expired,
+          paused: subscription.paused,
+          unlimited: subscription.unlimited,
+          until: subscription.until,
+          untilFormatted: subscription.untilFormatted,
+          daysLeft: subscription.daysLeft,
+          message: subscription.userMessage,
+        },
       },
       actor: {
         role: staff.role,
@@ -164,6 +179,9 @@ export async function POST(req: NextRequest) {
       conversations,
     });
   } catch (err: unknown) {
+    if (err instanceof AiSubscriptionExpiredError) {
+      return NextResponse.json({ error: err.message, subscriptionExpired: true }, { status: 402 });
+    }
     console.error('AI POST error:', err);
     if (!(err instanceof AiReportedError)) {
       void notifyDevAiError({
@@ -204,6 +222,9 @@ export async function PATCH(req: NextRequest) {
       messages,
     });
   } catch (err: unknown) {
+    if (err instanceof AiSubscriptionExpiredError) {
+      return NextResponse.json({ error: err.message, subscriptionExpired: true }, { status: 402 });
+    }
     console.error('AI PATCH error:', err);
     if (!(err instanceof AiReportedError)) {
       void notifyDevAiError({

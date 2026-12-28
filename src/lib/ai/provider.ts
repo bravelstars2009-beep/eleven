@@ -1,6 +1,7 @@
 import pool from '@/lib/db';
 import { getServerSecret, getServerSecretStatus } from '@/lib/secrets';
 import { escapeHtml, notifyDeveloperOnly } from '@/lib/telegram';
+import { AiSubscriptionExpiredError, assertAiSubscriptionActive } from './subscription';
 
 export type AiProviderKind = 'gemini' | 'openai';
 
@@ -525,6 +526,8 @@ export async function runAiConversation(
   callbacks: AiLoopCallbacks,
   debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
+  await assertAiSubscriptionActive();
+
   const config = await resolveAiConfig();
   if (!config) {
     void notifyDevAiError({
@@ -553,6 +556,7 @@ export async function testAiConnection(): Promise<{
   error?: string;
 }> {
   try {
+    await assertAiSubscriptionActive();
     const config = await resolveAiConfig();
     if (!config) {
       void notifyDevAiError({
@@ -570,6 +574,9 @@ export async function testAiConnection(): Promise<{
     );
     return { ok: true, provider: out.provider, model: out.model, reply: out.text };
   } catch (err: unknown) {
+    if (err instanceof AiSubscriptionExpiredError) {
+      return { ok: false, error: err.message };
+    }
     if (!(err instanceof AiReportedError)) {
       void notifyDevAiError({
         reason: 'Помилка перевірки підключення',
@@ -620,6 +627,8 @@ export async function transcribeAudio(params: {
   barberNames?: string[];
   debug?: AiDebugContext;
 }): Promise<string> {
+  await assertAiSubscriptionActive();
+
   const config = await resolveAiConfig();
   if (!config) {
     void notifyDevAiError({

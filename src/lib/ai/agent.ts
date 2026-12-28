@@ -4,6 +4,7 @@ import { roleLabel } from '@/lib/roles';
 import { salonNow } from '@/lib/clock';
 import { formatHumanDateUK, shiftDateISO, WEEKDAYS_SHORT_UK, weekdayIndex } from '@/lib/slots';
 import { runAiConversation, type AiChatMessage } from './provider';
+import { assertAiSubscriptionActive } from './subscription';
 import {
   executeAiTool,
   getToolDeclarationsForActor,
@@ -296,6 +297,8 @@ export async function resolvePendingConfirmation(
     return { ok: true, reply, actions: [], conversationId, mutated: false };
   }
 
+  await assertAiSubscriptionActive();
+
   // Атомарно забираємо токен, щоб подвійний клік не виконав дію двічі
   const claim = await pool.query(
     `UPDATE ai_pending_confirmations SET status = 'confirmed'
@@ -344,6 +347,7 @@ export async function runAiTurn(params: {
   conversationId?: number | null;
 }): Promise<AiTurnResult> {
   await ensureSchema();
+  await assertAiSubscriptionActive();
   const text = String(params.message || '').trim().slice(0, 4000);
   if (!text) throw new Error('Порожнє повідомлення');
 

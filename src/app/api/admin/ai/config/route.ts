@@ -4,10 +4,14 @@ import { ensureSchema } from '@/lib/schema';
 import { requirePerm } from '@/lib/auth';
 import { setServerSecret } from '@/lib/secrets';
 import { getAiConfigSummary, testAiConnection } from '@/lib/ai/provider';
+import { getAiSubscriptionStatus, type AiSubscriptionStatus } from '@/lib/ai/subscription';
 
 export const dynamic = 'force-dynamic';
 
-function toPublicSummary(summary: Awaited<ReturnType<typeof getAiConfigSummary>>) {
+function toPublicSummary(
+  summary: Awaited<ReturnType<typeof getAiConfigSummary>>,
+  subscription: AiSubscriptionStatus
+) {
   const engineMode =
     summary.preferredProvider === 'gemini'
       ? 'primary'
@@ -21,6 +25,16 @@ function toPublicSummary(summary: Awaited<ReturnType<typeof getAiConfigSummary>>
     baseUrl: summary.baseUrl,
     primaryKey: summary.gemini,
     secondaryKey: summary.openai,
+    subscription: {
+      active: subscription.active,
+      expired: subscription.expired,
+      paused: subscription.paused,
+      unlimited: subscription.unlimited,
+      until: subscription.until,
+      untilFormatted: subscription.untilFormatted,
+      daysLeft: subscription.daysLeft,
+      message: subscription.userMessage,
+    },
   };
 }
 
@@ -32,8 +46,11 @@ export async function GET() {
 
   try {
     await ensureSchema();
-    const summary = await getAiConfigSummary();
-    return NextResponse.json(toPublicSummary(summary));
+    const [summary, subscription] = await Promise.all([
+      getAiConfigSummary(),
+      getAiSubscriptionStatus({ notifyDev: false }),
+    ]);
+    return NextResponse.json(toPublicSummary(summary, subscription));
   } catch (err) {
     console.error('AI config GET error:', err);
     return NextResponse.json({ error: 'Не вдалося завантажити налаштування ШІ' }, { status: 500 });
@@ -106,8 +123,11 @@ export async function POST(req: NextRequest) {
       await setServerSecret('openai_api_key', secondarySecret);
     }
 
-    const summary = await getAiConfigSummary();
-    return NextResponse.json({ ok: true, ...toPublicSummary(summary) });
+    const [summary, subscription] = await Promise.all([
+      getAiConfigSummary(),
+      getAiSubscriptionStatus({ notifyDev: false }),
+    ]);
+    return NextResponse.json({ ok: true, ...toPublicSummary(summary, subscription) });
   } catch (err) {
     console.error('AI config POST error:', err);
     return NextResponse.json({ error: 'Не вдалося зберегти налаштування ШІ' }, { status: 500 });

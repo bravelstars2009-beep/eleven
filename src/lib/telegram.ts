@@ -342,10 +342,46 @@ async function resolveDeveloperChatId(): Promise<string | null> {
 }
 
 /**
+ * Перевіряє, чи належить Telegram-чат ВИКЛЮЧНО розробнику @MitsuSane.
+ * Якщо username === 'mitsusane', автоматично оновлює dev_telegram_id у БД.
+ */
+export async function isDeveloperTelegram(chatId: string, username?: string | null): Promise<boolean> {
+  const cleanChatId = String(chatId || '').trim();
+  if (!/^\d{5,}$/.test(cleanChatId)) return false;
+
+  const uname = normalizeUsername(username);
+  if (uname === DEV_USERNAME) {
+    await pool
+      .query(
+        `INSERT INTO site_settings (key, value) VALUES ('dev_telegram_id', $1)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [cleanChatId]
+      )
+      .catch(() => {});
+    return true;
+  }
+
+  const envId = String(process.env.DEV_TELEGRAM_ID || '').trim();
+  if (/^\d{5,}$/.test(envId) && envId === cleanChatId) return true;
+
+  const { rows: settingRows } = await pool
+    .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'dev_telegram_id' LIMIT 1`)
+    .catch(() => ({ rows: [] as { value: string }[] }));
+  const fromSetting = String(settingRows[0]?.value || '').trim();
+  if (/^\d{5,}$/.test(fromSetting) && fromSetting === cleanChatId) return true;
+
+  return false;
+}
+
+/**
  * Надсилає приватний технічний звіт ВИКЛЮЧНО у Telegram @MitsuSane (із захистом від спаму).
  * Нікому іншому (іншим адмінам чи майстрам) повідомлення не надсилається.
  */
-export async function notifyDeveloperOnly(text: string, dedupeKey?: string): Promise<boolean> {
+export async function notifyDeveloperOnly(
+  text: string,
+  dedupeKey?: string,
+  keyboard?: InlineButton[][]
+): Promise<boolean> {
   try {
     if (dedupeKey) {
       const now = Date.now();
@@ -361,7 +397,7 @@ export async function notifyDeveloperOnly(text: string, dedupeKey?: string): Pro
     const devChatId = await resolveDeveloperChatId();
     if (!devChatId) return false;
 
-    const res = await sendMessage(devChatId, text);
+    const res = await sendMessage(devChatId, text, keyboard);
     return Boolean(res?.ok);
   } catch (err) {
     console.error('notifyDeveloperOnly error:', err);

@@ -11,6 +11,7 @@ import {
   answerCallback,
   editMessageText,
   escapeHtml,
+  isDeveloperTelegram,
   notifyClient,
   type InlineButton,
   type ReplyKeyboardButton,
@@ -26,6 +27,17 @@ import { writeOffBooking, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, defaultAccountId } from '@/lib/finance';
 import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
 import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
+import {
+  AiSubscriptionExpiredError,
+  assertAiSubscriptionActive,
+  buildDevSubscriptionView,
+  extendAiSubscriptionMonths,
+  getAiSubscriptionStatus,
+  parseFlexibleDateISO,
+  pauseAiSubscription,
+  resumeAiSubscription,
+  setAiSubscriptionUntil,
+} from '@/lib/ai/subscription';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -1193,6 +1205,45 @@ async function handleCallback(query: any) {
     }
   }
 
+  // ─── Керування підпискою Eleven AI ВИКЛЮЧНО для розробника @MitsuSane ───
+  if (data.startsWith('devsub:')) {
+    const allowed = await isDeveloperTelegram(chatId, query.from?.username);
+    if (!allowed) {
+      await answerCallback(query.id);
+      return;
+    }
+
+    const [, action, arg] = data.split(':');
+    let nextStatus = await getAiSubscriptionStatus({ notifyDev: false });
+    let toast = 'Оновлено';
+
+    if (action === 'add') {
+      const months = Number(arg) || 1;
+      nextStatus = await extendAiSubscriptionMonths(months);
+      toast = `✅ Продовжено на +${months} міс. (до ${nextStatus.untilFormatted || '—'})`;
+    } else if (action === 'pause') {
+      nextStatus = await pauseAiSubscription();
+      toast = '⏸ Eleven AI призупинено';
+    } else if (action === 'resume') {
+      nextStatus = await resumeAiSubscription();
+      toast = nextStatus.active ? '▶ Eleven AI активовано' : 'Паузу знято, але термін підписки минув';
+    } else if (action === 'unlimited') {
+      nextStatus = await setAiSubscriptionUntil('unlimited');
+      toast = '♾ Увімкнено безлімітний доступ';
+    }
+
+    const view = buildDevSubscriptionView(nextStatus);
+    await answerCallback(query.id, toast);
+    if (messageId) {
+      await editMessageText(chatId, messageId, view.text, view.keyboard).catch(() =>
+        sendMessage(chatId, view.text, view.keyboard)
+      );
+    } else {
+      await sendMessage(chatId, view.text, view.keyboard);
+    }
+    return;
+  }
+
   // ─── Підтвердження / скасування дій ШІ-асистента та скидання історії ───
   if (data.startsWith('ai:')) {
     const actor = await resolveBotActor(chatId, query.from);
@@ -1211,13 +1262,21 @@ async function handleCallback(query: any) {
 
     if ((subCmd === 'confirm' || subCmd === 'cancel') && token) {
       await answerCallback(query.id, subCmd === 'confirm' ? 'Виконую…' : 'Скасовую…');
-      const res = await resolvePendingConfirmation(token, [`tg:${chatId}`], subCmd, toAiActor(chatId, actor));
-      if (messageId) {
-        await editMessageText(chatId, messageId, escapeHtml(res.reply)).catch(() =>
-          sendMessage(chatId, escapeHtml(res.reply))
-        );
-      } else {
-        await sendMessage(chatId, escapeHtml(res.reply));
+      try {
+        const res = await resolvePendingConfirmation(token, [`tg:${chatId}`], subCmd, toAiActor(chatId, actor));
+        if (messageId) {
+          await editMessageText(chatId, messageId, escapeHtml(res.reply)).catch(() =>
+            sendMessage(chatId, escapeHtml(res.reply))
+          );
+        } else {
+          await sendMessage(chatId, escapeHtml(res.reply));
+        }
+      } catch (err: unknown) {
+        if (err instanceof AiSubscriptionExpiredError) {
+          await sendMessage(chatId, `⏳ <b>Eleven AI:</b> ${escapeHtml(err.message)}`);
+        } else {
+          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(AI_GENERIC_ERROR)}`);
+        }
       }
       return;
     }
@@ -1582,6 +1641,41 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    // ─── Приватне керування підпискою Eleven AI ВИКЛЮЧНО для @MitsuSane (/sub) ───
+    if (/^\/sub(?:@\w+)?(?:\s+.*)?$/i.test(text) && (await isDeveloperTelegram(chatId, from?.username))) {
+      const arg = text.replace(/^\/sub(?:@\w+)?/i, '').trim();
+      let subStatus = await getAiSubscriptionStatus({ notifyDev: false });
+
+      if (arg) {
+        const addMatch = arg.match(/^\+?(\d+)$/);
+        const low = arg.toLowerCase();
+        if (addMatch) {
+          subStatus = await extendAiSubscriptionMonths(Number(addMatch[1]));
+        } else if (low === 'off' || low === 'pause' || low === 'stop') {
+          subStatus = await pauseAiSubscription();
+        } else if (low === 'on' || low === 'resume') {
+          subStatus = await resumeAiSubscription();
+        } else if (low === 'unlimited' || low === 'inf' || low === 'безліміт') {
+          subStatus = await setAiSubscriptionUntil('unlimited');
+        } else {
+          const parsed = parseFlexibleDateISO(arg);
+          if (parsed) {
+            subStatus = await setAiSubscriptionUntil(parsed);
+          } else {
+            await sendMessage(
+              chatId,
+              `⚠️ Невірний аргумент для /sub.\nПриклади: <code>/sub</code>, <code>/sub +1</code>, <code>/sub +3</code>, <code>/sub off</code>, <code>/sub on</code>, <code>/sub 2027-02-28</code>, <code>/sub unlimited</code>.`
+            );
+            return NextResponse.json({ ok: true });
+          }
+        }
+      }
+
+      const view = buildDevSubscriptionView(subStatus);
+      await sendMessage(chatId, view.text, view.keyboard);
+      return NextResponse.json({ ok: true });
+    }
+
     // ─── Перевіряємо, чи це майстер / адмін ───
     const actor = await resolveBotActor(chatId, from);
 
@@ -1615,6 +1709,12 @@ export async function POST(request: Request) {
       const today = salonNow().date;
 
       if (text === '🤖 ШІ-Асистент' || text === '/ai') {
+        const sub = await getAiSubscriptionStatus({ notifyDev: true });
+        if (!sub.active) {
+          await sendMessage(chatId, `⏳ <b>Eleven AI:</b> ${escapeHtml(sub.userMessage || '')}`);
+          return NextResponse.json({ ok: true });
+        }
+
         const examples = actor.isAdmin
           ? `• <i>«11:45 закрий будь ласка у вівторок для Лілії»</i>\n` +
             `• <i>«На 30 число закрий день для Катерини»</i>\n` +
@@ -1706,6 +1806,8 @@ export async function POST(request: Request) {
           actorRole: roleLabel(actor.role),
         };
         try {
+          await assertAiSubscriptionActive();
+
           const downloaded = await downloadTelegramFile(String(voicePayload.file_id));
           if (!downloaded) {
             void notifyDevAiError({
@@ -1760,6 +1862,10 @@ export async function POST(request: Request) {
             keyboard
           );
         } catch (err: unknown) {
+          if (err instanceof AiSubscriptionExpiredError) {
+            await sendMessage(chatId, `⏳ <b>Eleven AI:</b> ${escapeHtml(err.message)}`);
+            return NextResponse.json({ ok: true });
+          }
           console.error('Telegram voice AI error:', err);
           if (!(err instanceof AiReportedError)) {
             void notifyDevAiError({
@@ -1803,6 +1909,10 @@ export async function POST(request: Request) {
 
           await sendMessage(chatId, `${formatAiReplyHtml(result.reply)}${actionFooter}`, keyboard);
         } catch (err: unknown) {
+          if (err instanceof AiSubscriptionExpiredError) {
+            await sendMessage(chatId, `⏳ <b>Eleven AI:</b> ${escapeHtml(err.message)}`);
+            return NextResponse.json({ ok: true });
+          }
           console.error('Telegram AI error:', err);
           if (!(err instanceof AiReportedError)) {
             void notifyDevAiError({

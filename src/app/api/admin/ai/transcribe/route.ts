@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import pool from '@/lib/db';
+import { ensureSchema } from '@/lib/schema';
 import { currentStaff } from '@/lib/auth';
 import { roleLabel } from '@/lib/roles';
 import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
+import { AiSubscriptionExpiredError, assertAiSubscriptionActive } from '@/lib/ai/subscription';
 
 export const dynamic = 'force-dynamic';
 
@@ -22,6 +24,9 @@ export async function POST(req: NextRequest) {
   };
 
   try {
+    await ensureSchema();
+    await assertAiSubscriptionActive();
+
     const contentType = req.headers.get('content-type') || '';
     let audioBuffer: Buffer | null = null;
     let mimeType = 'audio/webm';
@@ -72,6 +77,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true, text });
   } catch (err: unknown) {
+    if (err instanceof AiSubscriptionExpiredError) {
+      return NextResponse.json({ error: err.message, subscriptionExpired: true }, { status: 402 });
+    }
     console.error('AI transcribe error:', err);
     if (!(err instanceof AiReportedError)) {
       void notifyDevAiError({

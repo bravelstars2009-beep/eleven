@@ -358,27 +358,39 @@ function AiSettingsCard() {
     baseUrl?: string;
     primaryKey?: { configured: boolean; source: string };
     secondaryKey?: { configured: boolean; source: string };
+    subscription?: {
+      active: boolean;
+      expired: boolean;
+      paused: boolean;
+      unlimited: boolean;
+      untilFormatted: string | null;
+      daysLeft: number | null;
+      message: string | null;
+    };
   } | null>(null);
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
 
-  const load = async () => {
-    try {
-      const res = await fetch('/api/admin/ai/config', { cache: 'no-store' });
-      if (!res.ok) return;
-      const d = await res.json();
-      setStatus(d);
-      setEngineMode(d.engineMode || 'auto');
-      setModel(d.customModel || '');
-      setBaseUrl(d.baseUrl || '');
-    } catch {
-      /* silent */
-    }
-  };
-
   useEffect(() => {
-    load();
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch('/api/admin/ai/config', { cache: 'no-store' });
+        if (!res.ok || cancelled) return;
+        const d = await res.json();
+        if (cancelled) return;
+        setStatus(d);
+        setEngineMode(d.engineMode || 'auto');
+        setModel(d.customModel || '');
+        setBaseUrl(d.baseUrl || '');
+      } catch {
+        /* silent */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const saveConfig = async () => {
@@ -434,18 +446,49 @@ function AiSettingsCard() {
     }
   };
 
+  const sub = status?.subscription;
+
   return (
     <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
         <div className="card-title" style={{ marginBottom: 0 }}>
           <IconSparkles size={16} /> Eleven AI (Telegram + веб-чат)
         </div>
-        {status?.configured ? (
-          <span className="badge ok">✓ Активний</span>
-        ) : (
-          <span className="badge warn">Потрібен ключ доступу</span>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+          {sub && (
+            !sub.active ? (
+              <span className="badge warn">Підписка завершена</span>
+            ) : sub.unlimited ? (
+              <span className="badge ok">Підписка: Безліміт</span>
+            ) : sub.untilFormatted ? (
+              <span className={sub.daysLeft !== null && sub.daysLeft <= 3 ? 'badge warn' : 'badge ok'}>
+                Підписка до {sub.untilFormatted}
+              </span>
+            ) : null
+          )}
+          {status?.configured ? (
+            <span className="badge ok">✓ Активний</span>
+          ) : (
+            <span className="badge warn">Потрібен ключ доступу</span>
+          )}
+        </div>
       </div>
+
+      {sub && !sub.active && (
+        <p className="card-hint" style={{ marginBottom: 12, color: 'var(--warn)' }} role="alert">
+          ⏳ {sub.paused ? 'Доступ до Eleven AI призупинено.' : 'Підписка на Eleven AI завершилась.'} Для продовження
+          оплатіть наступний місяць та зверніться до{' '}
+          <a
+            href="https://t.me/MitsuSane"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: 'var(--accent-strong)', textDecoration: 'underline' }}
+          >
+            @MitsuSane
+          </a>
+          .
+        </p>
+      )}
 
       <p className="card-hint" style={{ marginBottom: 14 }}>
         Керує графіком, годинами, вихідними, записами та прайсом у Telegram-боті та на окремій сторінці «ШІ».

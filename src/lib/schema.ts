@@ -1,6 +1,7 @@
 import fs from 'fs';
 import path from 'path';
 import pool, { ensureBaseDB } from './db';
+import { salonNow } from './clock';
 
 /**
  * Схема бек-офісу: CRM, зарплати, склад (технологічні карти), відгуки, лог сповіщень.
@@ -722,6 +723,37 @@ export async function ensureSchema(): Promise<void> {
            ON CONFLICT (key) DO NOTHING`
         );
       })().catch((e) => console.error('Erika price/photo sync skipped:', e));
+
+      /* Одноразовий запуск місячного таймера підписки Eleven AI (1 місяць від поточної дати) */
+      await (async () => {
+        const { rows: done } = await pool.query(
+          `SELECT 1 FROM site_settings WHERE key = 'migration_ai_sub_v1' LIMIT 1`
+        );
+        if (done.length > 0) return;
+
+        const today = salonNow().date;
+        const [y, m, d] = today.split('-').map(Number);
+        const totalMonths = y * 12 + (m - 1) + 1;
+        const ny = Math.floor(totalMonths / 12);
+        const nm = ((totalMonths % 12) + 12) % 12;
+        const lastDay = new Date(Date.UTC(ny, nm + 1, 0)).getUTCDate();
+        const nd = Math.min(d || 1, lastDay);
+        const nextMonthISO = `${ny}-${String(nm + 1).padStart(2, '0')}-${String(nd).padStart(2, '0')}`;
+
+        await pool.query(
+          `INSERT INTO site_settings (key, value) VALUES ('ai_subscription_until', $1)
+           ON CONFLICT (key) DO NOTHING`,
+          [nextMonthISO]
+        );
+        await pool.query(
+          `INSERT INTO site_settings (key, value) VALUES ('ai_subscription_paused', 'false')
+           ON CONFLICT (key) DO NOTHING`
+        );
+        await pool.query(
+          `INSERT INTO site_settings (key, value) VALUES ('migration_ai_sub_v1', 'done')
+           ON CONFLICT (key) DO NOTHING`
+        );
+      })().catch((e) => console.error('AI subscription init skipped:', e));
     })().catch((err) => {
       ready = null;
       throw err;
