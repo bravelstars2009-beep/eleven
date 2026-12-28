@@ -259,3 +259,11 @@ export const IconSparkles = (p: IconProps) => (
     <path d="M19 3v3M17.5 4.5h3M5 17v3M3.5 18.5h3" />
   </Base>
 );
+
+export const IconMic = (p: IconProps) => (
+  <Base {...p}>
+    <rect x="9" y="3" width="6" height="11" rx="3" />
+    <path d="M5 11a7 7 0 0 0 14 0" />
+    <path d="M12 18v3M8.5 21h7" />
+  </Base>
+);

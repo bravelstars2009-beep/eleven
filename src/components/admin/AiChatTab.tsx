@@ -6,12 +6,30 @@ import {
   IconCheck,
   IconClose,
   IconCopy,
+  IconMic,
   IconPlus,
   IconRefresh,
   IconSparkles,
   IconTelegram,
   IconTrash,
 } from '@/components/Icons';
+
+interface BrowserSpeechRecognitionEvent {
+  results: ArrayLike<{ 0?: { transcript?: string } }>;
+}
+
+interface BrowserSpeechRecognition {
+  lang: string;
+  interimResults: boolean;
+  continuous: boolean;
+  onresult: ((e: BrowserSpeechRecognitionEvent) => void) | null;
+  onerror: (() => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+type BrowserSpeechCtor = new () => BrowserSpeechRecognition;
 
 interface ExecutedAction {
   tool: string;
@@ -104,6 +122,24 @@ function formatClockOnly(iso: string) {
   }
 }
 
+function formatTimer(sec: number) {
+  const m = Math.floor(sec / 60);
+  const s = sec % 60;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') return '';
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+    'audio/ogg',
+  ];
+  return candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '';
+}
+
 /** Безпечний рендер жирного (**текст**) і моноширинного (`код`) тексту без dangerouslySetInnerHTML. */
 function renderFormattedText(text: string) {
   const tokens = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
@@ -149,12 +185,58 @@ export function AiChatTab({
   const [copiedId, setCopiedId] = useState<string | number | null>(null);
   const [showScrollDown, setShowScrollDown] = useState(false);
 
+  // Голосовий ввід
+  const [voiceState, setVoiceState] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [recordSecs, setRecordSecs] = useState(0);
+  const [voiceBars, setVoiceBars] = useState<number[]>([26, 42, 58, 38, 28]);
+
   const formRef = useRef<HTMLFormElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const tmpSeqRef = useRef(0);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const audioCtxRef = useRef<AudioContext | null>(null);
+  const rafRef = useRef<number | null>(null);
+  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const voiceCancelledRef = useRef(false);
+  const speechRecRef = useRef<BrowserSpeechRecognition | null>(null);
   const inputId = useId();
+
+  const cleanupAudioResources = useCallback(() => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    if (timerRef.current !== null) {
+      clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
+    }
+    if (audioCtxRef.current) {
+      audioCtxRef.current.close().catch(() => {});
+      audioCtxRef.current = null;
+    }
+    recorderRef.current = null;
+    chunksRef.current = [];
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      voiceCancelledRef.current = true;
+      try {
+        speechRecRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      cleanupAudioResources();
+    };
+  }, [cleanupAudioResources]);
 
   const loadChat = useCallback(async (convId?: number | null) => {
     setLoading(true);
@@ -370,6 +452,233 @@ export function AiChatTab({
       setError('Помилка мережі при підтвердженні.');
     } finally {
       setConfirmingToken(null);
+    }
+  };
+
+  const appendTranscript = useCallback((transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean) return;
+    setInput((prev) => (prev.trim() ? `${prev.trim()} ${clean}` : clean));
+    setLiveStatus('Голос розпізнано.');
+    requestAnimationFrame(() => {
+      const el = textareaRef.current;
+      if (!el) return;
+      el.focus();
+      const len = el.value.length;
+      el.setSelectionRange(len, len);
+    });
+  }, []);
+
+  const cancelVoiceInput = useCallback(() => {
+    voiceCancelledRef.current = true;
+    try {
+      if (recorderRef.current && recorderRef.current.state !== 'inactive') {
+        recorderRef.current.stop();
+      }
+    } catch {
+      /* ignore */
+    }
+    try {
+      speechRecRef.current?.stop();
+    } catch {
+      /* ignore */
+    }
+    speechRecRef.current = null;
+    cleanupAudioResources();
+    setVoiceState('idle');
+    setRecordSecs(0);
+    setLiveStatus('Запис голосу скасовано.');
+  }, [cleanupAudioResources]);
+
+  const stopVoiceInput = useCallback(() => {
+    voiceCancelledRef.current = false;
+    if (speechRecRef.current) {
+      try {
+        speechRecRef.current.stop();
+      } catch {
+        /* ignore */
+      }
+      speechRecRef.current = null;
+      setVoiceState('idle');
+      return;
+    }
+    const rec = recorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {
+        cleanupAudioResources();
+        setVoiceState('idle');
+      }
+    } else {
+      cleanupAudioResources();
+      setVoiceState('idle');
+    }
+  }, [cleanupAudioResources]);
+
+  const startVoiceInput = async () => {
+    if (sending || voiceState !== 'idle' || !configured) return;
+    setError(null);
+    voiceCancelledRef.current = false;
+
+    const hasMediaRecorder =
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices?.getUserMedia) &&
+      typeof MediaRecorder !== 'undefined';
+
+    if (hasMediaRecorder) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+        });
+        streamRef.current = stream;
+
+        const chosenMime = pickSupportedAudioMime();
+        const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+        recorderRef.current = recorder;
+        chunksRef.current = [];
+
+        recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size > 0) {
+            chunksRef.current.push(ev.data);
+          }
+        };
+
+        recorder.onstop = async () => {
+          const wasCancelled = voiceCancelledRef.current;
+          const actualMime = recorder.mimeType || chosenMime || 'audio/webm';
+          const blob = new Blob(chunksRef.current, { type: actualMime });
+          cleanupAudioResources();
+          setRecordSecs(0);
+
+          if (wasCancelled || blob.size < 250) {
+            setVoiceState('idle');
+            return;
+          }
+
+          setVoiceState('transcribing');
+          setLiveStatus('Розпізнаю голосове повідомлення…');
+          try {
+            const fd = new FormData();
+            const ext = actualMime.includes('mp4') ? 'm4a' : actualMime.includes('ogg') ? 'ogg' : 'webm';
+            fd.append('audio', blob, `voice.${ext}`);
+            const res = await fetch('/api/admin/ai/transcribe', {
+              method: 'POST',
+              body: fd,
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              setError(data.error || 'Не вдалося розпізнати голос.');
+              return;
+            }
+            if (data.text) {
+              appendTranscript(String(data.text));
+            }
+          } catch {
+            setError('Помилка мережі при розпізнаванні голосу.');
+          } finally {
+            setVoiceState('idle');
+          }
+        };
+
+        // Живі смужки рівня гучності через Web Audio AnalyserNode
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const ctx = new AudioCtx();
+            audioCtxRef.current = ctx;
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 64;
+            src.connect(analyser);
+            const buf = new Uint8Array(analyser.frequencyBinCount);
+
+            const tick = () => {
+              if (!audioCtxRef.current) return;
+              analyser.getByteFrequencyData(buf);
+              const next = [2, 5, 9, 13, 18].map((bin) => {
+                const v = buf[bin] || 0;
+                return Math.max(20, Math.min(100, Math.round((v / 255) * 100) + 16));
+              });
+              setVoiceBars(next);
+              rafRef.current = requestAnimationFrame(tick);
+            };
+            rafRef.current = requestAnimationFrame(tick);
+          }
+        } catch {
+          /* анімація хвилі необовʼязкова */
+        }
+
+        recorder.start(250);
+        setVoiceState('recording');
+        setRecordSecs(0);
+        setLiveStatus('Запис голосу почато.');
+
+        const startedAt = Date.now();
+        timerRef.current = setInterval(() => {
+          const sec = Math.floor((Date.now() - startedAt) / 1000);
+          setRecordSecs(sec);
+          if (sec >= 60) {
+            stopVoiceInput();
+          }
+        }, 400);
+        return;
+      } catch (err: unknown) {
+        cleanupAudioResources();
+        const name = err instanceof Error ? err.name : '';
+        if (name === 'NotAllowedError' || name === 'PermissionDeniedError') {
+          setError('Доступ до мікрофона заборонено. Дозвольте мікрофон у налаштуваннях браузера.');
+          return;
+        }
+        if (name === 'NotFoundError') {
+          setError('Мікрофон не знайдено на цьому пристрої.');
+          return;
+        }
+        setError('Не вдалося запустити мікрофон. Спробуйте ще раз.');
+        return;
+      }
+    }
+
+    // Резервний варіант для браузерів без MediaRecorder
+    const w = window as unknown as {
+      SpeechRecognition?: BrowserSpeechCtor;
+      webkitSpeechRecognition?: BrowserSpeechCtor;
+    };
+    const SpeechCtor = w.SpeechRecognition || w.webkitSpeechRecognition;
+    if (!SpeechCtor) {
+      setError('Голосовий ввід не підтримується в цьому браузері.');
+      return;
+    }
+
+    try {
+      const rec = new SpeechCtor();
+      rec.lang = 'uk-UA';
+      rec.interimResults = false;
+      rec.continuous = false;
+      rec.onresult = (ev) => {
+        const parts: string[] = [];
+        for (let i = 0; i < ev.results.length; i++) {
+          const t = ev.results[i]?.[0]?.transcript;
+          if (t) parts.push(t);
+        }
+        if (parts.length) appendTranscript(parts.join(' '));
+      };
+      rec.onerror = () => {
+        setError('Не вдалося розпізнати мовлення. Перевірте дозвіл на мікрофон.');
+        setVoiceState('idle');
+      };
+      rec.onend = () => {
+        speechRecRef.current = null;
+        setVoiceState('idle');
+      };
+      speechRecRef.current = rec;
+      setVoiceState('recording');
+      rec.start();
+    } catch {
+      setError('Не вдалося запустити голосовий ввід.');
+      setVoiceState('idle');
     }
   };
 
@@ -709,41 +1018,96 @@ export function AiChatTab({
             </div>
           )}
 
-          <form ref={formRef} className="ai-composer" onSubmit={handleSubmit}>
-            <label htmlFor={inputId} className="visually-hidden">
-              Повідомлення Eleven AI
-            </label>
-            <textarea
-              ref={textareaRef}
-              id={inputId}
-              className="ai-textarea"
-              rows={1}
-              placeholder={
-                isMaster
-                  ? 'Напишіть задачу… наприклад: «11:45 закрий у вівторок»'
-                  : 'Напишіть задачу… наприклад: «Закрий 11:45 у вівторок» або «Зміни ціну стрижки»'
-              }
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={handleKeyDown}
-              disabled={sending}
-            />
-            <button
-              type="submit"
-              className="ai-send-fab"
-              disabled={sending || !input.trim()}
-              aria-label="Надіслати повідомлення"
-              title="Надіслати"
-            >
-              {sending ? (
-                <span className="ai-send-spin" aria-hidden="true" />
-              ) : (
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M12 19V5" />
-                  <path d="m5 12 7-7 7 7" />
-                </svg>
-              )}
-            </button>
+          <form
+            ref={formRef}
+            className={`ai-composer ${voiceState === 'recording' ? 'recording' : voiceState === 'transcribing' ? 'transcribing' : ''}`}
+            onSubmit={handleSubmit}
+          >
+            {voiceState === 'recording' ? (
+              <>
+                <button
+                  type="button"
+                  className="ai-rec-cancel"
+                  onClick={cancelVoiceInput}
+                  aria-label="Скасувати запис голосу"
+                  title="Скасувати"
+                >
+                  <IconClose size={16} />
+                </button>
+
+                <div className="ai-rec-mid" aria-live="off">
+                  <span className="ai-rec-dot" aria-hidden="true" />
+                  <div className="ai-rec-bars" aria-hidden="true">
+                    {voiceBars.map((h, i) => (
+                      <span key={i} className="ai-rec-bar" style={{ height: `${Math.round(h * 0.24)}px` }} />
+                    ))}
+                  </div>
+                  <span className="ai-rec-timer">{formatTimer(recordSecs)}</span>
+                </div>
+
+                <button
+                  type="button"
+                  className="ai-send-fab"
+                  onClick={stopVoiceInput}
+                  aria-label="Завершити запис і розпізнати"
+                  title="Готово"
+                >
+                  <IconCheck size={18} />
+                </button>
+              </>
+            ) : voiceState === 'transcribing' ? (
+              <div className="ai-transcribing-bar" role="status">
+                <span className="ai-send-spin light" aria-hidden="true" />
+                <span>Розпізнаю голос…</span>
+              </div>
+            ) : (
+              <>
+                <label htmlFor={inputId} className="visually-hidden">
+                  Повідомлення Eleven AI
+                </label>
+                <textarea
+                  ref={textareaRef}
+                  id={inputId}
+                  className="ai-textarea"
+                  rows={1}
+                  placeholder={
+                    isMaster
+                      ? 'Напишіть або надиктуйте задачу… наприклад: «11:45 закрий у вівторок»'
+                      : 'Напишіть або надиктуйте… «Закрий 11:45 у вівторок» або «Зміни ціну»'
+                  }
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={handleKeyDown}
+                  disabled={sending}
+                />
+                <button
+                  type="button"
+                  className="ai-mic-btn"
+                  onClick={startVoiceInput}
+                  disabled={sending || !configured}
+                  aria-label="Голосовий ввід"
+                  title="Надиктувати голосом"
+                >
+                  <IconMic size={17} />
+                </button>
+                <button
+                  type="submit"
+                  className="ai-send-fab"
+                  disabled={sending || !input.trim()}
+                  aria-label="Надіслати повідомлення"
+                  title="Надіслати"
+                >
+                  {sending ? (
+                    <span className="ai-send-spin" aria-hidden="true" />
+                  ) : (
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M12 19V5" />
+                      <path d="m5 12 7-7 7 7" />
+                    </svg>
+                  )}
+                </button>
+              </>
+            )}
           </form>
         </div>
       </div>

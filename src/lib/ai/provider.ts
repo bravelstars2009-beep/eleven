@@ -462,3 +462,137 @@ export async function testAiConnection(): Promise<{
     return { ok: false, error: err instanceof Error ? err.message : 'Помилка підключення до ШІ' };
   }
 }
+
+const ALLOWED_AUDIO_MIMES = new Set([
+  'audio/webm',
+  'audio/ogg',
+  'audio/mp4',
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/aac',
+  'audio/x-m4a',
+  'audio/m4a',
+]);
+
+function normalizeAudioMime(raw: string): string {
+  const clean = String(raw || '').split(';')[0].trim().toLowerCase();
+  if (clean === 'audio/m4a' || clean === 'audio/x-m4a') return 'audio/mp4';
+  if (clean === 'audio/mp3') return 'audio/mpeg';
+  if (clean === 'audio/x-wav') return 'audio/wav';
+  if (ALLOWED_AUDIO_MIMES.has(clean)) return clean;
+  return 'audio/webm';
+}
+
+function extForAudioMime(mime: string): string {
+  if (mime.includes('ogg')) return 'ogg';
+  if (mime.includes('mp4')) return 'm4a';
+  if (mime.includes('mpeg')) return 'mp3';
+  if (mime.includes('wav')) return 'wav';
+  return 'webm';
+}
+
+/**
+ * Розпізнає голосове повідомлення (веб-мікрофон або Telegram voice) українською та російською мовами.
+ */
+export async function transcribeAudio(params: {
+  audioBuffer: Buffer;
+  mimeType: string;
+  barberNames?: string[];
+}): Promise<string> {
+  const config = await resolveAiConfig();
+  if (!config) {
+    throw new Error('Eleven AI ще не підключений. Додайте ключ доступу в «Налаштування» → «Eleven AI».');
+  }
+
+  const mimeType = normalizeAudioMime(params.mimeType);
+  const namesHint =
+    params.barberNames && params.barberNames.length > 0
+      ? ` Імена майстрів салону: ${params.barberNames.join(', ')}.`
+      : '';
+
+  if (config.provider === 'gemini') {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      config.model
+    )}:generateContent`;
+
+    const prompt =
+      `Дослівно розпізнай це голосове повідомлення тією мовою, якою говорить користувач (українською або російською). ` +
+      `Коректно оформлюй час (наприклад 11:45, 15:00), числа та дати.${namesHint} ` +
+      `Поверни ЛИШЕ чистий розпізнаний текст без лапок, префіксів чи пояснень. Якщо в записі лише тиша або шум без слів — поверни порожній рядок.`;
+
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': config.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType,
+                  data: params.audioBuffer.toString('base64'),
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 600,
+        },
+      }),
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+      candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
+    };
+
+    if (!res.ok) {
+      console.error('AI audio transcribe error:', res.status, data?.error?.message || '');
+      if (res.status === 401 || res.status === 403) {
+        throw new Error('Ключ доступу Eleven AI відхилено. Перевірте налаштування.');
+      }
+      if (res.status === 429) {
+        throw new Error('Eleven AI тимчасово перевантажений. Спробуйте за кілька секунд.');
+      }
+      throw new Error('Не вдалося розпізнати голос. Спробуйте ще раз.');
+    }
+
+    const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
+    return parts
+      .filter((p): p is GeminiFunctionCallPart & { text: string } => typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join(' ')
+      .trim();
+  }
+
+  // Альтернативне ядро (сумісний /audio/transcriptions API)
+  const baseUrl = (config.baseUrl || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
+  const form = new FormData();
+  const bytes = new Uint8Array(params.audioBuffer);
+  const blob = new Blob([bytes], { type: mimeType });
+  form.append('file', blob, `voice.${extForAudioMime(mimeType)}`);
+  form.append('model', 'whisper-1');
+  if (namesHint) form.append('prompt', `Eleven Barbershop.${namesHint}`);
+
+  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${config.apiKey}` },
+    body: form,
+  });
+
+  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
+  if (!res.ok) {
+    console.error('AI alt audio transcribe error:', res.status, data?.error?.message || '');
+    throw new Error('Не вдалося розпізнати голос. Спробуйте ще раз.');
+  }
+  return String(data?.text || '').trim();
+}

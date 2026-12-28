@@ -116,6 +116,50 @@ export function sendChatAction(chatId: string, action: 'typing' = 'typing') {
   return call('sendChatAction', { chat_id: chatId, action });
 }
 
+/** Завантажує файл із Telegram (наприклад голосове повідомлення voice/audio) у Buffer. */
+export async function downloadTelegramFile(
+  fileId: string,
+  maxBytes = 6 * 1024 * 1024
+): Promise<{ buffer: Buffer; mimeType: string } | null> {
+  try {
+    const token = await getServerSecret('telegram_bot_token', 'TELEGRAM_BOT_TOKEN');
+    if (!token || !fileId) return null;
+
+    const infoRes = await fetch(`https://api.telegram.org/bot${token}/getFile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ file_id: fileId }),
+    });
+    const info = (await infoRes.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { file_path?: string; file_size?: number };
+    } | null;
+    if (!info?.ok || !info.result?.file_path) return null;
+    if (info.result.file_size && info.result.file_size > maxBytes) return null;
+
+    const fileRes = await fetch(`https://api.telegram.org/file/bot${token}/${info.result.file_path}`);
+    if (!fileRes.ok) return null;
+    const arr = await fileRes.arrayBuffer();
+    if (arr.byteLength === 0 || arr.byteLength > maxBytes) return null;
+
+    const p = info.result.file_path.toLowerCase();
+    const mimeType = p.endsWith('.ogg') || p.endsWith('.oga')
+      ? 'audio/ogg'
+      : p.endsWith('.mp3')
+        ? 'audio/mpeg'
+        : p.endsWith('.m4a') || p.endsWith('.mp4')
+          ? 'audio/mp4'
+          : p.endsWith('.wav')
+            ? 'audio/wav'
+            : 'audio/ogg';
+
+    return { buffer: Buffer.from(arr), mimeType };
+  } catch (err) {
+    console.error('Telegram downloadTelegramFile error:', err);
+    return null;
+  }
+}
+
 /** Telegram-чат клієнта за його поштою (прив'язка робиться під час верифікації). */
 export async function chatIdForEmail(email: string): Promise<string | null> {
   if (!email) return null;

@@ -7,6 +7,7 @@ import {
   sendContactKeyboard,
   sendMessageRemovingKeyboard,
   sendChatAction,
+  downloadTelegramFile,
   answerCallback,
   editMessageText,
   escapeHtml,
@@ -24,6 +25,7 @@ import { isRole, type Role } from '@/lib/roles';
 import { writeOffBooking, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, defaultAccountId } from '@/lib/finance';
 import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
+import { transcribeAudio } from '@/lib/ai/provider';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -1612,8 +1614,8 @@ export async function POST(request: Request) {
 
         await sendMessage(
           chatId,
-          `🤖 <b>ШІ-Асистент Eleven Barbershop</b>\n\n` +
-            `Просто пишіть будь-які команди звичайним текстом прямо сюди — я сам виконаю їх у базі та відповім.\n\n` +
+          `🤖 <b>Eleven AI · Асистент салону</b>\n\n` +
+            `Пишіть команди текстом або надсилайте <b>🎙 голосові повідомлення</b> прямо сюди — я сам розпізнаю запит, виконаю його в базі й відповім.\n\n` +
             `<b>Приклади:</b>\n${examples}\n\n` +
             `<i>Небезпечні дії (видалення послуг, скасування записів клієнтів) запитають підтвердження кнопкою.</i>`,
           [[{ text: '🧹 Очистити історію діалогу', callback_data: 'ai:reset' }]]
@@ -1623,7 +1625,7 @@ export async function POST(request: Request) {
 
       if (text === '/ai_clear' || text === '/reset_ai') {
         await clearTelegramHistory(`tg:${chatId}`);
-        await sendMessage(chatId, '🧹 Історію діалогу з ШІ-асистентом очищено.');
+        await sendMessage(chatId, '🧹 Історію діалогу з Eleven AI очищено.');
         return NextResponse.json({ ok: true });
       }
 
@@ -1632,7 +1634,7 @@ export async function POST(request: Request) {
           await sendReplyKeyboard(
             chatId,
             `💈 <b>Панель керування Eleven Barbershop</b>\n\n` +
-              `Користуйтеся кнопками нижче або <b>просто напишіть повідомлення ШІ-асистенту</b> (наприклад: «11:45 закрий у вівторок» або «на 30 закрий день»).`,
+              `Користуйтеся кнопками нижче або <b>напишіть чи надиктуйте 🎙 голосовим</b> команду для Eleven AI (наприклад: «11:45 закрий у вівторок» або «на 30 закрий день»).`,
             staffReplyKeyboard(actor)
           );
           const view = await buildDayView(actor, actor.defaultBarberId, today);
@@ -1673,7 +1675,70 @@ export async function POST(request: Request) {
         }
       }
 
-      // ─── Автономний ШІ-асистент на будь-який вільний текст майстра або адміна ───
+      // ─── Голосове повідомлення (voice / audio) для Eleven AI ───
+      const voicePayload = message.voice || message.audio;
+      if (voicePayload?.file_id) {
+        if (voicePayload.duration && Number(voicePayload.duration) > 120) {
+          await sendMessage(chatId, '🎙 Голосове повідомлення занадто довге (до 2 хвилин). Скажіть трохи коротше.');
+          return NextResponse.json({ ok: true });
+        }
+        await sendChatAction(chatId, 'typing').catch(() => {});
+        try {
+          const downloaded = await downloadTelegramFile(String(voicePayload.file_id));
+          if (!downloaded) {
+            await sendMessage(chatId, '⚠️ Не вдалося завантажити голосове повідомлення. Спробуйте ще раз.');
+            return NextResponse.json({ ok: true });
+          }
+
+          const transcript = await transcribeAudio({
+            audioBuffer: downloaded.buffer,
+            mimeType: voicePayload.mime_type || downloaded.mimeType,
+            barberNames: actor.barbers.map((b) => b.name),
+          });
+
+          if (!transcript) {
+            await sendMessage(chatId, '🎙 Не вдалося розпізнати мовлення. Спробуйте сказати трохи чіткіше або напишіть текстом.');
+            return NextResponse.json({ ok: true });
+          }
+
+          await sendChatAction(chatId, 'typing').catch(() => {});
+          const result = await runAiTurn({
+            actor: toAiActor(chatId, actor),
+            message: transcript,
+          });
+          const actionFooter =
+            result.actions.filter((a) => a.mutated).length > 0
+              ? `\n\n<i>Виконано: ${escapeHtml(
+                  result.actions
+                    .filter((a) => a.mutated)
+                    .map((a) => a.label)
+                    .join(' · ')
+                )}</i>`
+              : '';
+
+          const keyboard: InlineButton[][] | undefined = result.pendingConfirmation
+            ? [
+                [
+                  { text: '✅ Підтвердити', callback_data: `ai:confirm:${result.pendingConfirmation.token}` },
+                  { text: '❌ Скасувати', callback_data: `ai:cancel:${result.pendingConfirmation.token}` },
+                ],
+              ]
+            : undefined;
+
+          await sendMessage(
+            chatId,
+            `🎙 <i>«${escapeHtml(transcript)}»</i>\n\n${escapeHtml(result.reply)}${actionFooter}`,
+            keyboard
+          );
+        } catch (err: unknown) {
+          console.error('Telegram voice AI error:', err);
+          const msg = err instanceof Error ? err.message : 'Тимчасова помилка. Спробуйте ще раз.';
+          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
+        }
+        return NextResponse.json({ ok: true });
+      }
+
+      // ─── Автономний Eleven AI на будь-який вільний текст майстра або адміна ───
       if (text && !text.startsWith('/')) {
         await sendChatAction(chatId, 'typing').catch(() => {});
         try {
@@ -1701,12 +1766,10 @@ export async function POST(request: Request) {
             : undefined;
 
           await sendMessage(chatId, `${escapeHtml(result.reply)}${actionFooter}`, keyboard);
-        } catch (err: any) {
+        } catch (err: unknown) {
           console.error('Telegram AI error:', err);
-          await sendMessage(
-            chatId,
-            `⚠️ <b>ШІ-асистент:</b> ${escapeHtml(err?.message || 'Тимчасова помилка. Спробуйте ще раз.')}`
-          );
+          const msg = err instanceof Error ? err.message : 'Тимчасова помилка. Спробуйте ще раз.';
+          await sendMessage(chatId, `⚠️ <b>Eleven AI:</b> ${escapeHtml(msg)}`);
         }
         return NextResponse.json({ ok: true });
       }
