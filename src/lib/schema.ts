@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import pool, { ensureBaseDB } from './db';
 
 /**
@@ -652,6 +654,74 @@ export async function ensureSchema(): Promise<void> {
           );
         }
       })().catch((e) => console.error('Kateryna price sync skipped:', e));
+
+      /* Одноразова синхронізація прайсу Еріки з Вікторією + тимчасове фото, якщо фото ще не встановлено */
+      await (async () => {
+        const { rows: done } = await pool.query(
+          `SELECT 1 FROM site_settings WHERE key = 'migration_erika_price_photo_v1' LIMIT 1`
+        );
+        if (done.length > 0) return;
+
+        const { rows: barbers } = await pool.query(`SELECT id, name, image_base64 FROM barbers`);
+        const viktoriya = barbers.find((b) => /віктор|виктор/i.test(String(b.name || '')));
+        const erika = barbers.find((b) => /ер[іiи]к|эр[іiи]к/i.test(String(b.name || '')));
+        if (!erika) return;
+
+        if (viktoriya) {
+          const { rows: vikSvcs } = await pool.query(
+            `SELECT name, price, description, duration, category, image_url
+             FROM services
+             WHERE barber_id = $1
+             ORDER BY id ASC`,
+            [String(viktoriya.id)]
+          );
+          const { rows: erikaSvcs } = await pool.query(
+            `SELECT name, price, duration FROM services WHERE barber_id = $1 ORDER BY id ASC`,
+            [String(erika.id)]
+          );
+
+          const same =
+            vikSvcs.length > 0 &&
+            vikSvcs.length === erikaSvcs.length &&
+            vikSvcs.every(
+              (s, i) =>
+                String(s.name) === String(erikaSvcs[i]?.name) &&
+                String(s.price) === String(erikaSvcs[i]?.price) &&
+                Number(s.duration) === Number(erikaSvcs[i]?.duration)
+            );
+
+          if (vikSvcs.length > 0 && !same) {
+            await pool.query(`DELETE FROM services WHERE barber_id = $1`, [String(erika.id)]);
+            for (const s of vikSvcs) {
+              await pool.query(
+                `INSERT INTO services (name, price, description, duration, category, barber_id, image_url)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+                [s.name, s.price, s.description || '', s.duration || 60, s.category || 'haircuts', String(erika.id), s.image_url || null]
+              );
+            }
+          }
+        }
+
+        if (!erika.image_base64 || !String(erika.image_base64).trim()) {
+          let imgVal = '/images/barber_erika.jpg';
+          try {
+            const imgPath = path.join(process.cwd(), 'public', 'images', 'barber_erika.jpg');
+            const buf = fs.readFileSync(imgPath);
+            imgVal = `data:image/jpeg;base64,${buf.toString('base64')}`;
+          } catch {
+            /* fallback to public path */
+          }
+          await pool.query(
+            `UPDATE barbers SET image_base64 = $1 WHERE id = $2 AND (image_base64 IS NULL OR image_base64 = '')`,
+            [imgVal, erika.id]
+          );
+        }
+
+        await pool.query(
+          `INSERT INTO site_settings (key, value) VALUES ('migration_erika_price_photo_v1', 'done')
+           ON CONFLICT (key) DO NOTHING`
+        );
+      })().catch((e) => console.error('Erika price/photo sync skipped:', e));
     })().catch((err) => {
       ready = null;
       throw err;
