@@ -107,12 +107,26 @@ interface OpenAiMessage {
   tool_call_id?: string;
 }
 
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-export const ECONOMY_GEMINI_MODEL = 'gemini-2.5-flash-lite';
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
+export const ECONOMY_GEMINI_MODEL = 'gemini-3.1-flash-lite';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const AI_SUPPORT_HANDLE = '@MitsuSane';
 export const AI_GENERIC_ERROR = `Eleven AI тимчасово недоступний. Будь ласка, попередьте ${AI_SUPPORT_HANDLE}.`;
+
+/** Автоматично оновлює застарілі назви Gemini 2.5 на актуальні Gemini 3.x Flash-Lite. */
+export function normalizeGeminiModel(raw?: string | null): string {
+  const m = String(raw || '').trim();
+  if (!m) return DEFAULT_GEMINI_MODEL;
+  const low = m.toLowerCase();
+  if (low === 'gemini-2.5-flash-lite' || low === 'models/gemini-2.5-flash-lite') {
+    return ECONOMY_GEMINI_MODEL;
+  }
+  if (low === 'gemini-2.5-flash' || low === 'models/gemini-2.5-flash') {
+    return DEFAULT_GEMINI_MODEL;
+  }
+  return m.replace(/^models\//i, '');
+}
 
 /** Повертає єдине загальне повідомлення без технічних деталей (ліміти, ключі, HTTP-коди). */
 export function withAiSupportNotice(_message?: string): string {
@@ -214,10 +228,9 @@ export async function getAiConfigSummary() {
   else if (openaiStatus.configured) activeProvider = 'openai';
 
   const activeModel =
-    cfg.ai_model ||
-    (activeProvider === 'openai'
-      ? process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL
-      : process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+    activeProvider === 'openai'
+      ? cfg.ai_model || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL
+      : normalizeGeminiModel(cfg.ai_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
 
   return {
     configured: !!activeProvider,
@@ -245,7 +258,7 @@ export async function resolveAiConfig(): Promise<AiRuntimeConfig | null> {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: cfg.ai_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: normalizeGeminiModel(cfg.ai_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL),
     };
   }
 
@@ -262,7 +275,7 @@ export async function resolveAiConfig(): Promise<AiRuntimeConfig | null> {
     return {
       provider: 'gemini',
       apiKey: geminiKey,
-      model: cfg.ai_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL,
+      model: normalizeGeminiModel(cfg.ai_model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL),
     };
   }
 
@@ -290,9 +303,18 @@ function toGeminiSchema(schema: AiJsonSchemaProperty | AiToolDeclaration['parame
   return out;
 }
 
-/** Вимикає приховані thinking-токени на Gemini 2.5 (зменшує витрату вихідних токенів у 3–5 разів). */
+/** Мінімізує thinking-токени для економії бюджету з урахуванням покоління моделі Gemini. */
 function geminiThinkingConfig(model: string): Record<string, unknown> {
-  return /^gemini-2\.5-/i.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+  if (/^gemini-2\.5-/i.test(model)) {
+    return { thinkingConfig: { thinkingBudget: 0 } };
+  }
+  if (/^gemini-3/i.test(model)) {
+    return { thinkingConfig: { thinkingLevel: 'MINIMAL' } };
+  }
+  if (/^gemini-(?:4|helium)/i.test(model)) {
+    return { thinkingConfig: { thinkingLevel: 'LOW' } };
+  }
+  return {};
 }
 
 function recordGeminiUsage(model: string, usage?: GeminiUsageMetadata): void {
@@ -378,13 +400,19 @@ async function runGeminiLoop(
   for (let step = 0; step < 8; step++) {
     let { res, data } = await callGeminiOnce(activeModel);
 
-    // Якщо на Free Tier або при піку вперлись у 429 на Flash — автоматично пробуємо Flash-Lite
-    if (!res.ok && res.status === 429 && activeModel === DEFAULT_GEMINI_MODEL) {
-      const fallback = await callGeminiOnce(ECONOMY_GEMINI_MODEL);
-      if (fallback.res.ok) {
-        activeModel = ECONOMY_GEMINI_MODEL;
-        res = fallback.res;
-        data = fallback.data;
+    // Авто-фолбек: якщо вибрана модель недоступна (400/403/404) або вперлась у 429 — пробуємо парну Gemini 3 Flash-Lite
+    if (!res.ok) {
+      const canFallbackToDefault =
+        activeModel !== DEFAULT_GEMINI_MODEL && (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 429);
+      const canFallbackToEco = activeModel === DEFAULT_GEMINI_MODEL && res.status === 429;
+      const fallbackModel = canFallbackToDefault ? DEFAULT_GEMINI_MODEL : canFallbackToEco ? ECONOMY_GEMINI_MODEL : null;
+      if (fallbackModel) {
+        const fallback = await callGeminiOnce(fallbackModel);
+        if (fallback.res.ok) {
+          activeModel = fallbackModel;
+          res = fallback.res;
+          data = fallback.data;
+        }
       }
     }
 
@@ -721,8 +749,8 @@ export async function transcribeAudio(params: {
       `Коректно оформлюй час (наприклад 11:45, 15:00), числа та дати.${namesHint} ` +
       `Поверни ЛИШЕ чистий розпізнаний текст без лапок, префіксів чи пояснень. Якщо в записі лише тиша або шум без слів — поверни порожній рядок.`;
 
-    // Для розпізнавання голосу завжди використовуємо економну Flash-Lite ($0.30/1M аудіо замість $1.00)
-    const primaryVoiceModel = /^gemini-2\.5-/i.test(config.model) ? ECONOMY_GEMINI_MODEL : config.model;
+    // Для розпізнавання голосу на Gemini 3.5 Flash-Lite аудіо коштує лише $0.30/1M токенів
+    const primaryVoiceModel = DEFAULT_GEMINI_MODEL;
 
     const callVoice = async (modelName: string) => {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -766,9 +794,14 @@ export async function transcribeAudio(params: {
 
     let usedVoiceModel = primaryVoiceModel;
     let { res, data } = await callVoice(usedVoiceModel);
-    if (!res.ok && (res.status === 403 || res.status === 404) && usedVoiceModel !== config.model) {
-      usedVoiceModel = config.model;
-      ({ res, data } = await callVoice(usedVoiceModel));
+    if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 429)) {
+      const fallbackVoice = usedVoiceModel === DEFAULT_GEMINI_MODEL ? ECONOMY_GEMINI_MODEL : DEFAULT_GEMINI_MODEL;
+      const retry = await callVoice(fallbackVoice);
+      if (retry.res.ok) {
+        usedVoiceModel = fallbackVoice;
+        res = retry.res;
+        data = retry.data;
+      }
     }
 
     if (!res.ok) {

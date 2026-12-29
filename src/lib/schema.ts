@@ -754,6 +754,14 @@ export async function ensureSchema(): Promise<void> {
            ON CONFLICT (key) DO NOTHING`
         );
       })().catch((e) => console.error('AI subscription init skipped:', e));
+
+      /* Автооновлення застарілої моделі gemini-2.5-flash-lite -> gemini-3.1-flash-lite */
+      await pool
+        .query(
+          `UPDATE site_settings SET value = 'gemini-3.1-flash-lite'
+           WHERE key = 'ai_model' AND lower(value) IN ('gemini-2.5-flash-lite', 'models/gemini-2.5-flash-lite')`
+        )
+        .catch(() => {});
     })().catch((err) => {
       ready = null;
       throw err;

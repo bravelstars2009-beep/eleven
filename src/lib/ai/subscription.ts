@@ -117,10 +117,11 @@ export function buildDevSubscriptionView(
     `• <b>Доступ персоналу:</b> ${status.active ? 'відкрито (веб + Telegram)' : 'заблоковано (виводить запит на оплату)'}`,
   ];
 
-  const isEco = Boolean(extra?.currentModel && extra.currentModel.toLowerCase().includes('flash-lite'));
+  const lowModel = String(extra?.currentModel || '').toLowerCase();
+  const isEco = lowModel.includes('3.1-flash-lite') || lowModel.includes('2.5-flash-lite');
   if (extra?.currentModel) {
     lines.push(
-      `• <b>Режим API:</b> ${isEco ? '⚡ Економ (<code>gemini-2.5-flash-lite</code>)' : `⚖️ Стандарт (<code>${escapeHtml(extra.currentModel)}</code>, thinking=0)`}`
+      `• <b>Режим API:</b> ${isEco ? `⚡ Економ (<code>${escapeHtml(extra.currentModel)}</code>)` : `⚖️ Стандарт (<code>${escapeHtml(extra.currentModel)}</code>)`}`
     );
   }
   if (extra?.budget) {
@@ -155,8 +156,8 @@ export function buildDevSubscriptionView(
   if (extra?.budget || extra?.currentModel) {
     keyboard.push([
       isEco
-        ? { text: '⚖️ Стандарт (Flash)', callback_data: 'devsub:mode:std' }
-        : { text: '⚡ Економ (Flash-Lite)', callback_data: 'devsub:mode:eco' },
+        ? { text: '⚖️ Стандарт (3.5 Lite)', callback_data: 'devsub:mode:std' }
+        : { text: '⚡ Економ (3.1 Lite)', callback_data: 'devsub:mode:eco' },
       extra?.budget?.capUah !== null
         ? { text: '🔓 Зняти ліміт грн', callback_data: 'devsub:budget:off' }
         : { text: '🛡 Ліміт 50 грн', callback_data: 'devsub:budget:50' },

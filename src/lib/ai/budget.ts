@@ -31,19 +31,22 @@ interface ModelRatesPer1M {
 
 function ratesForModel(model: string): ModelRatesPer1M {
   const m = String(model || '').toLowerCase();
-  if (m.includes('2.5-flash-lite')) {
-    return { input: 0.10, cached: 0.01, audio: 0.30, output: 0.40 };
-  }
   if (m.includes('3.1-flash-lite')) {
     return { input: 0.25, cached: 0.025, audio: 0.50, output: 1.50 };
   }
-  if (m.includes('2.5-flash') || m.includes('3.5-flash-lite')) {
-    return { input: 0.30, cached: 0.03, audio: 1.00, output: 2.50 };
+  if (m.includes('3.5-flash-lite')) {
+    return { input: 0.30, cached: 0.03, audio: 0.30, output: 2.50 };
+  }
+  if (m.includes('2.5-flash-lite')) {
+    return { input: 0.10, cached: 0.01, audio: 0.30, output: 0.40 };
+  }
+  if (m.includes('3.6-flash') || m.includes('3.8-flash')) {
+    return { input: 0.75, cached: 0.075, audio: 1.00, output: 3.75 };
   }
   if (m.includes('gpt-4o-mini')) {
     return { input: 0.15, cached: 0.075, audio: 0.60, output: 0.60 };
   }
-  return { input: 0.30, cached: 0.03, audio: 1.00, output: 2.50 };
+  return { input: 0.30, cached: 0.03, audio: 0.30, output: 2.50 };
 }
 
 export function estimateCallCostUsd(params: {

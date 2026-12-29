@@ -31,6 +31,7 @@ import {
   AiReportedError,
   DEFAULT_GEMINI_MODEL,
   ECONOMY_GEMINI_MODEL,
+  normalizeGeminiModel,
   notifyDevAiError,
   transcribeAudio,
 } from '@/lib/ai/provider';
@@ -87,7 +88,7 @@ async function renderDevSubView(status?: AiSubscriptionStatus) {
       .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'ai_model' LIMIT 1`)
       .catch(() => ({ rows: [] as { value: string }[] })),
   ]);
-  const currentModel = String(modelRes.rows[0]?.value || '').trim() || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  const currentModel = normalizeGeminiModel(modelRes.rows[0]?.value || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
   return buildDevSubscriptionView(subStatus, { budget, currentModel });
 }
 
@@ -1259,7 +1260,7 @@ async function handleCallback(query: any) {
          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
         [targetModel]
       );
-      toast = arg === 'eco' ? '⚡ Увімкнено Економ (Flash-Lite)' : '⚖️ Увімкнено Стандарт (Flash)';
+      toast = arg === 'eco' ? '⚡ Увімкнено Економ (3.1 Flash-Lite)' : '⚖️ Увімкнено Стандарт (3.5 Flash-Lite)';
     } else if (action === 'budget') {
       if (arg === 'off') {
         await setAiBudgetCapUah(null);
