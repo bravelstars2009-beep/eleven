@@ -407,11 +407,11 @@ export async function runAiTurn(params: {
     }
   }
 
-  // Завантажуємо останні 16 повідомлень чату для контексту
+  // Завантажуємо останні 8 повідомлень чату для контексту (оптимально для економії токенів)
   const { rows: histRows } = await pool.query(
     `SELECT role, content FROM ai_messages
      WHERE conversation_id = $1
-     ORDER BY id DESC LIMIT 16`,
+     ORDER BY id DESC LIMIT 8`,
     [convId]
   );
   const history: AiChatMessage[] = histRows

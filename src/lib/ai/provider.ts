@@ -2,6 +2,7 @@ import pool from '@/lib/db';
 import { getServerSecret, getServerSecretStatus } from '@/lib/secrets';
 import { escapeHtml, notifyDeveloperOnly } from '@/lib/telegram';
 import { AiSubscriptionExpiredError, assertAiSubscriptionActive } from './subscription';
+import { checkAiBudgetExceeded, recordAiUsage } from './budget';
 
 export type AiProviderKind = 'gemini' | 'openai';
 
@@ -82,6 +83,14 @@ interface GeminiContent {
   parts: GeminiFunctionCallPart[];
 }
 
+interface GeminiUsageMetadata {
+  promptTokenCount?: number;
+  candidatesTokenCount?: number;
+  thoughtsTokenCount?: number;
+  cachedContentTokenCount?: number;
+  promptTokensDetails?: Array<{ modality?: string; tokenCount?: number }>;
+}
+
 interface OpenAiToolCall {
   id: string;
   type?: string;
@@ -99,6 +108,7 @@ interface OpenAiMessage {
 }
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+export const ECONOMY_GEMINI_MODEL = 'gemini-2.5-flash-lite';
 export const DEFAULT_OPENAI_MODEL = 'gpt-4o-mini';
 export const DEFAULT_OPENAI_BASE_URL = 'https://api.openai.com/v1';
 export const AI_SUPPORT_HANDLE = '@MitsuSane';
@@ -280,6 +290,27 @@ function toGeminiSchema(schema: AiJsonSchemaProperty | AiToolDeclaration['parame
   return out;
 }
 
+/** Вимикає приховані thinking-токени на Gemini 2.5 (зменшує витрату вихідних токенів у 3–5 разів). */
+function geminiThinkingConfig(model: string): Record<string, unknown> {
+  return /^gemini-2\.5-/i.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {};
+}
+
+function recordGeminiUsage(model: string, usage?: GeminiUsageMetadata): void {
+  if (!usage) return;
+  const audioTokens = Array.isArray(usage.promptTokensDetails)
+    ? usage.promptTokensDetails
+        .filter((d) => String(d?.modality || '').toUpperCase() === 'AUDIO')
+        .reduce((acc, d) => acc + (Number(d?.tokenCount) || 0), 0)
+    : 0;
+  void recordAiUsage({
+    model,
+    inputTokens: Number(usage.promptTokenCount) || 0,
+    cachedTokens: Number(usage.cachedContentTokenCount) || 0,
+    outputTokens: (Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0),
+    audioTokens,
+  });
+}
+
 /** Цикл діалогу з інструментами для Google Gemini API (збереження thoughtSignature для Gemini 2.5+). */
 async function runGeminiLoop(
   config: AiRuntimeConfig,
@@ -307,17 +338,19 @@ async function runGeminiLoop(
         ]
       : undefined;
 
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-    config.model
-  )}:generateContent`;
+  let activeModel = config.model;
 
-  for (let step = 0; step < 8; step++) {
+  const callGeminiOnce = async (modelName: string) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent`;
     const body: Record<string, unknown> = {
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents,
       generationConfig: {
         temperature: 0.25,
-        maxOutputTokens: 1600,
+        maxOutputTokens: 1000,
+        ...geminiThinkingConfig(modelName),
       },
     };
     if (geminiTools) {
@@ -337,17 +370,36 @@ async function runGeminiLoop(
     const data = (await res.json().catch(() => ({}))) as {
       error?: { message?: string };
       candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
+      usageMetadata?: GeminiUsageMetadata;
     };
+    return { res, data };
+  };
+
+  for (let step = 0; step < 8; step++) {
+    let { res, data } = await callGeminiOnce(activeModel);
+
+    // Якщо на Free Tier або при піку вперлись у 429 на Flash — автоматично пробуємо Flash-Lite
+    if (!res.ok && res.status === 429 && activeModel === DEFAULT_GEMINI_MODEL) {
+      const fallback = await callGeminiOnce(ECONOMY_GEMINI_MODEL);
+      if (fallback.res.ok) {
+        activeModel = ECONOMY_GEMINI_MODEL;
+        res = fallback.res;
+        data = fallback.data;
+      }
+    }
+
     if (!res.ok) {
       throwReportedUpstreamError({
         status: res.status,
         rawMessage: data?.error?.message,
         context: 'chat',
         provider: 'gemini',
-        model: config.model,
+        model: activeModel,
         debug,
       });
     }
+
+    recordGeminiUsage(activeModel, data.usageMetadata);
 
     const candidate = data?.candidates?.[0];
     const modelContent = candidate?.content;
@@ -362,7 +414,7 @@ async function runGeminiLoop(
         .trim();
       return {
         text: text || 'Готово.',
-        model: config.model,
+        model: activeModel,
       };
     }
 
@@ -400,7 +452,7 @@ async function runGeminiLoop(
 
   return {
     text: 'Виконав дії, але досяг ліміту кроків. Перевірте результат у календарі або уточніть запит.',
-    model: config.model,
+    model: activeModel,
   };
 }
 
@@ -438,7 +490,7 @@ async function runOpenAiLoop(
       model: config.model,
       messages,
       temperature: 0.25,
-      max_tokens: 1600,
+      max_tokens: 1000,
     };
     if (openaiTools) {
       body.tools = openaiTools;
@@ -457,6 +509,7 @@ async function runOpenAiLoop(
     const data = (await res.json().catch(() => ({}))) as {
       error?: { message?: string };
       choices?: Array<{ message?: OpenAiMessage }>;
+      usage?: { prompt_tokens?: number; completion_tokens?: number };
     };
     if (!res.ok) {
       throwReportedUpstreamError({
@@ -466,6 +519,14 @@ async function runOpenAiLoop(
         provider: 'openai',
         model: config.model,
         debug,
+      });
+    }
+
+    if (data.usage) {
+      void recordAiUsage({
+        model: config.model,
+        inputTokens: Number(data.usage.prompt_tokens) || 0,
+        outputTokens: Number(data.usage.completion_tokens) || 0,
       });
     }
 
@@ -527,6 +588,10 @@ export async function runAiConversation(
   debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   await assertAiSubscriptionActive();
+  const budget = await checkAiBudgetExceeded();
+  if (budget.exceeded) {
+    throw new AiReportedError(AI_GENERIC_ERROR);
+  }
 
   const config = await resolveAiConfig();
   if (!config) {
@@ -628,6 +693,10 @@ export async function transcribeAudio(params: {
   debug?: AiDebugContext;
 }): Promise<string> {
   await assertAiSubscriptionActive();
+  const budget = await checkAiBudgetExceeded();
+  if (budget.exceeded) {
+    throw new AiReportedError(AI_GENERIC_ERROR);
+  }
 
   const config = await resolveAiConfig();
   if (!config) {
@@ -647,47 +716,60 @@ export async function transcribeAudio(params: {
       : '';
 
   if (config.provider === 'gemini') {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-      config.model
-    )}:generateContent`;
-
     const prompt =
       `Дослівно розпізнай це голосове повідомлення тією мовою, якою говорить користувач (українською або російською). ` +
       `Коректно оформлюй час (наприклад 11:45, 15:00), числа та дати.${namesHint} ` +
       `Поверни ЛИШЕ чистий розпізнаний текст без лапок, префіксів чи пояснень. Якщо в записі лише тиша або шум без слів — поверни порожній рядок.`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': config.apiKey,
-      },
-      body: JSON.stringify({
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              { text: prompt },
-              {
-                inlineData: {
-                  mimeType,
-                  data: params.audioBuffer.toString('base64'),
-                },
-              },
-            ],
-          },
-        ],
-        generationConfig: {
-          temperature: 0,
-          maxOutputTokens: 600,
-        },
-      }),
-    });
+    // Для розпізнавання голосу завжди використовуємо економну Flash-Lite ($0.30/1M аудіо замість $1.00)
+    const primaryVoiceModel = /^gemini-2\.5-/i.test(config.model) ? ECONOMY_GEMINI_MODEL : config.model;
 
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string };
-      candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
+    const callVoice = async (modelName: string) => {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+        modelName
+      )}:generateContent`;
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': config.apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                { text: prompt },
+                {
+                  inlineData: {
+                    mimeType,
+                    data: params.audioBuffer.toString('base64'),
+                  },
+                },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0,
+            maxOutputTokens: 400,
+            ...geminiThinkingConfig(modelName),
+          },
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        error?: { message?: string };
+        candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
+        usageMetadata?: GeminiUsageMetadata;
+      };
+      return { res, data };
     };
+
+    let usedVoiceModel = primaryVoiceModel;
+    let { res, data } = await callVoice(usedVoiceModel);
+    if (!res.ok && (res.status === 403 || res.status === 404) && usedVoiceModel !== config.model) {
+      usedVoiceModel = config.model;
+      ({ res, data } = await callVoice(usedVoiceModel));
+    }
 
     if (!res.ok) {
       throwReportedUpstreamError({
@@ -695,10 +777,12 @@ export async function transcribeAudio(params: {
         rawMessage: data?.error?.message,
         context: 'voice',
         provider: 'gemini',
-        model: config.model,
+        model: usedVoiceModel,
         debug: params.debug,
       });
     }
+
+    recordGeminiUsage(usedVoiceModel, data.usageMetadata);
 
     const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
     return parts

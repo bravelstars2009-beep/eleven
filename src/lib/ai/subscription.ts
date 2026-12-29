@@ -1,6 +1,7 @@
 import pool from '@/lib/db';
 import { salonNow } from '@/lib/clock';
 import { escapeHtml, notifyDeveloperOnly, type InlineButton } from '@/lib/telegram';
+import type { AiBudgetStatus } from './budget';
 
 export const AI_SUBSCRIPTION_EXPIRED_MESSAGE =
   'Підписка на Eleven AI завершилась. Для продовження доступу оплатіть наступний місяць та зверніться до @MitsuSane.';
@@ -86,8 +87,11 @@ async function upsertSetting(key: string, value: string): Promise<void> {
   );
 }
 
-/** Будує текст та інлайн-кнопки керування підпискою виключно для @MitsuSane. */
-export function buildDevSubscriptionView(status: AiSubscriptionStatus): {
+/** Будує текст та інлайн-кнопки керування підпискою і бюджетом виключно для @MitsuSane. */
+export function buildDevSubscriptionView(
+  status: AiSubscriptionStatus,
+  extra?: { budget?: AiBudgetStatus; currentModel?: string }
+): {
   text: string;
   keyboard: InlineButton[][];
 } {
@@ -106,15 +110,34 @@ export function buildDevSubscriptionView(status: AiSubscriptionStatus): {
     stateLine = `🔴 <b>Вичерпана</b>${status.untilFormatted ? ` (завершилась ${escapeHtml(status.untilFormatted)})` : ''}`;
   }
 
-  const text =
-    `💳 <b>Eleven AI · Підписка салону</b>\n\n` +
-    `• <b>Статус:</b> ${stateLine}\n` +
-    `• <b>Доступ персоналу:</b> ${status.active ? 'відкрито (веб + Telegram)' : 'заблоковано (виводить запит на оплату)'}\n\n` +
-    `<i>Швидкі команди (тільки для @MitsuSane):</i>\n` +
-    `<code>/sub +1</code> — продовжити на 1 місяць\n` +
-    `<code>/sub +3</code> — продовжити на 3 місяці\n` +
-    `<code>/sub off</code> / <code>/sub on</code> — пауза / відновлення\n` +
-    `<code>/sub 2027-03-01</code> — задати точну дату`;
+  const lines = [
+    `💳 <b>Eleven AI · Підписка і бюджет</b>`,
+    ``,
+    `• <b>Підписка:</b> ${stateLine}`,
+    `• <b>Доступ персоналу:</b> ${status.active ? 'відкрито (веб + Telegram)' : 'заблоковано (виводить запит на оплату)'}`,
+  ];
+
+  const isEco = Boolean(extra?.currentModel && extra.currentModel.toLowerCase().includes('flash-lite'));
+  if (extra?.currentModel) {
+    lines.push(
+      `• <b>Режим API:</b> ${isEco ? '⚡ Економ (<code>gemini-2.5-flash-lite</code>)' : `⚖️ Стандарт (<code>${escapeHtml(extra.currentModel)}</code>, thinking=0)`}`
+    );
+  }
+  if (extra?.budget) {
+    const b = extra.budget;
+    const capLabel = b.capUah !== null ? `<b>${b.capUah} грн/міс</b> 🛡${b.exceeded ? ' (СТОП)' : ''}` : 'вимкнено (Free Tier)';
+    lines.push(
+      `• <b>Витрата (${escapeHtml(b.month)}):</b> ~<b>${b.costUah.toFixed(1)} грн</b> (~$${b.costUsd.toFixed(3)} · ${b.requests} зап.)`
+    );
+    lines.push(`• <b>Ліміт бюджету:</b> ${capLabel}`);
+  }
+
+  lines.push(
+    ``,
+    `<i>Команди (тільки для @MitsuSane):</i>`,
+    `<code>/sub +1</code> · <code>/sub +3</code> · <code>/sub off</code> · <code>/sub 2027-03-01</code>`,
+    `<code>/budget 50</code> — жорсткий ліміт 50 грн/міс · <code>/budget off</code> — зняти`
+  );
 
   const keyboard: InlineButton[][] = [
     [
@@ -129,7 +152,18 @@ export function buildDevSubscriptionView(status: AiSubscriptionStatus): {
     ],
   ];
 
-  return { text, keyboard };
+  if (extra?.budget || extra?.currentModel) {
+    keyboard.push([
+      isEco
+        ? { text: '⚖️ Стандарт (Flash)', callback_data: 'devsub:mode:std' }
+        : { text: '⚡ Економ (Flash-Lite)', callback_data: 'devsub:mode:eco' },
+      extra?.budget?.capUah !== null
+        ? { text: '🔓 Зняти ліміт грн', callback_data: 'devsub:budget:off' }
+        : { text: '🛡 Ліміт 50 грн', callback_data: 'devsub:budget:50' },
+    ]);
+  }
+
+  return { text: lines.join('\n'), keyboard };
 }
 
 /** Надсилає @MitsuSane приватне нагадування не частіше 1 разу на день, якщо до кінця ≤ 3 днів або підписка вичерпалась. */

@@ -26,7 +26,14 @@ import { isRole, roleLabel, type Role } from '@/lib/roles';
 import { writeOffBooking, alertLowStock } from '@/lib/inventory';
 import { recordTransaction, defaultAccountId } from '@/lib/finance';
 import { clearTelegramHistory, resolvePendingConfirmation, runAiTurn } from '@/lib/ai/agent';
-import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
+import {
+  AI_GENERIC_ERROR,
+  AiReportedError,
+  DEFAULT_GEMINI_MODEL,
+  ECONOMY_GEMINI_MODEL,
+  notifyDevAiError,
+  transcribeAudio,
+} from '@/lib/ai/provider';
 import {
   AiSubscriptionExpiredError,
   assertAiSubscriptionActive,
@@ -37,7 +44,9 @@ import {
   pauseAiSubscription,
   resumeAiSubscription,
   setAiSubscriptionUntil,
+  type AiSubscriptionStatus,
 } from '@/lib/ai/subscription';
+import { getAiMonthlyBudgetStatus, setAiBudgetCapUah } from '@/lib/ai/budget';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -67,6 +76,19 @@ function formatAiReplyHtml(text: string): string {
   return escapeHtml(text)
     .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
     .replace(/`([^`\n]+)`/g, '<code>$1</code>');
+}
+
+/** Збирає повну картку підписки, витрат API та економ-режиму виключно для @MitsuSane. */
+async function renderDevSubView(status?: AiSubscriptionStatus) {
+  const [subStatus, budget, modelRes] = await Promise.all([
+    status ? Promise.resolve(status) : getAiSubscriptionStatus({ notifyDev: false }),
+    getAiMonthlyBudgetStatus(),
+    db
+      .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'ai_model' LIMIT 1`)
+      .catch(() => ({ rows: [] as { value: string }[] })),
+  ]);
+  const currentModel = String(modelRes.rows[0]?.value || '').trim() || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
+  return buildDevSubscriptionView(subStatus, { budget, currentModel });
 }
 
 interface BotActor {
@@ -1205,7 +1227,7 @@ async function handleCallback(query: any) {
     }
   }
 
-  // ─── Керування підпискою Eleven AI ВИКЛЮЧНО для розробника @MitsuSane ───
+  // ─── Керування підпискою, бюджетом і економ-режимом Eleven AI ВИКЛЮЧНО для @MitsuSane ───
   if (data.startsWith('devsub:')) {
     const allowed = await isDeveloperTelegram(chatId, query.from?.username);
     if (!allowed) {
@@ -1230,9 +1252,26 @@ async function handleCallback(query: any) {
     } else if (action === 'unlimited') {
       nextStatus = await setAiSubscriptionUntil('unlimited');
       toast = '♾ Увімкнено безлімітний доступ';
+    } else if (action === 'mode') {
+      const targetModel = arg === 'eco' ? ECONOMY_GEMINI_MODEL : '';
+      await db.query(
+        `INSERT INTO site_settings (key, value) VALUES ('ai_model', $1)
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [targetModel]
+      );
+      toast = arg === 'eco' ? '⚡ Увімкнено Економ (Flash-Lite)' : '⚖️ Увімкнено Стандарт (Flash)';
+    } else if (action === 'budget') {
+      if (arg === 'off') {
+        await setAiBudgetCapUah(null);
+        toast = '🔓 Ліміт бюджету знято';
+      } else {
+        const cap = Number(arg) || 50;
+        await setAiBudgetCapUah(cap);
+        toast = `🛡 Встановлено ліміт ${cap} грн/міс`;
+      }
     }
 
-    const view = buildDevSubscriptionView(nextStatus);
+    const view = await renderDevSubView(nextStatus);
     await answerCallback(query.id, toast);
     if (messageId) {
       await editMessageText(chatId, messageId, view.text, view.keyboard).catch(() =>
@@ -1671,7 +1710,28 @@ export async function POST(request: Request) {
         }
       }
 
-      const view = buildDevSubscriptionView(subStatus);
+      const view = await renderDevSubView(subStatus);
+      await sendMessage(chatId, view.text, view.keyboard);
+      return NextResponse.json({ ok: true });
+    }
+
+    // ─── Приватне керування місячним лімітом бюджету API ВИКЛЮЧНО для @MitsuSane (/budget) ───
+    if (/^\/budget(?:@\w+)?(?:\s+.*)?$/i.test(text) && (await isDeveloperTelegram(chatId, from?.username))) {
+      const arg = text.replace(/^\/budget(?:@\w+)?/i, '').trim().toLowerCase();
+      if (arg) {
+        if (arg === 'off' || arg === '0' || arg === 'none') {
+          await setAiBudgetCapUah(null);
+        } else if (/^\d+$/.test(arg) && Number(arg) >= 5 && Number(arg) <= 10000) {
+          await setAiBudgetCapUah(Number(arg));
+        } else {
+          await sendMessage(
+            chatId,
+            `⚠️ Невірний аргумент для /budget.\nПриклади: <code>/budget</code>, <code>/budget 50</code>, <code>/budget 100</code>, <code>/budget off</code>.`
+          );
+          return NextResponse.json({ ok: true });
+        }
+      }
+      const view = await renderDevSubView();
       await sendMessage(chatId, view.text, view.keyboard);
       return NextResponse.json({ ok: true });
     }
