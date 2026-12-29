@@ -152,9 +152,11 @@ export async function notifyDevAiError(params: {
   const kind =
     params.status === 429 || /quota|rate limit|resource_exhausted|limit/i.test(params.details || '')
       ? 'Ліміт запитів / квота'
-      : params.status === 401 || params.status === 403
-        ? 'Ключ відхилено / немає доступу'
-        : params.reason;
+      : params.status === 503 || params.status === 502 || params.status === 504 || /high demand|unavailable|overloaded/i.test(params.details || '')
+        ? 'Тимчасове перевантаження серверів (не ліміт і не оплата)'
+        : params.status === 401 || params.status === 403
+          ? 'Ключ відхилено / немає доступу'
+          : params.reason;
 
   const lines = [
     `🛠 <b>Eleven AI · Приватний звіт</b>`,
@@ -410,21 +412,39 @@ async function runGeminiLoop(
     return { res, data };
   };
 
+  const isTransientStatus = (status: number) =>
+    status === 429 || status === 500 || status === 502 || status === 503 || status === 504;
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
   for (let step = 0; step < 8; step++) {
     let { res, data } = await callGeminiOnce(activeModel);
 
-    // Авто-фолбек: якщо вибрана модель недоступна (400/403/404) або вперлась у 429 — пробуємо парну Gemini 3 Flash-Lite
+    // Авто-фолбек і повтор при тимчасовому перевантаженні (500/502/503/504), ліміті (429) або недоступній моделі
     if (!res.ok) {
-      const canFallbackToDefault =
-        activeModel !== DEFAULT_GEMINI_MODEL && (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 429);
-      const canFallbackToEco = activeModel === DEFAULT_GEMINI_MODEL && res.status === 429;
-      const fallbackModel = canFallbackToDefault ? DEFAULT_GEMINI_MODEL : canFallbackToEco ? ECONOMY_GEMINI_MODEL : null;
-      if (fallbackModel) {
-        const fallback = await callGeminiOnce(fallbackModel);
+      const siblingModel = activeModel === DEFAULT_GEMINI_MODEL ? ECONOMY_GEMINI_MODEL : DEFAULT_GEMINI_MODEL;
+      const shouldTrySibling =
+        isTransientStatus(res.status) ||
+        (activeModel !== DEFAULT_GEMINI_MODEL && (res.status === 400 || res.status === 403 || res.status === 404));
+
+      if (shouldTrySibling) {
+        const fallback = await callGeminiOnce(siblingModel);
         if (fallback.res.ok) {
-          activeModel = fallbackModel;
+          activeModel = siblingModel;
           res = fallback.res;
           data = fallback.data;
+        } else if (isTransientStatus(fallback.res.status)) {
+          // Обидві моделі зловили короткий пік — робимо паузу 900мс і ще одну спробу
+          await sleep(900);
+          const retry = await callGeminiOnce(DEFAULT_GEMINI_MODEL);
+          if (retry.res.ok) {
+            activeModel = DEFAULT_GEMINI_MODEL;
+            res = retry.res;
+            data = retry.data;
+          } else {
+            res = retry.res;
+            data = retry.data;
+          }
         }
       }
     }
@@ -818,13 +838,25 @@ export async function transcribeAudio(params: {
 
     let usedVoiceModel = primaryVoiceModel;
     let { res, data } = await callVoice(usedVoiceModel);
-    if (!res.ok && (res.status === 400 || res.status === 403 || res.status === 404 || res.status === 429)) {
+    const isTransientVoice = (st: number) => st === 429 || st === 500 || st === 502 || st === 503 || st === 504;
+    if (!res.ok && (isTransientVoice(res.status) || res.status === 400 || res.status === 403 || res.status === 404)) {
       const fallbackVoice = usedVoiceModel === DEFAULT_GEMINI_MODEL ? ECONOMY_GEMINI_MODEL : DEFAULT_GEMINI_MODEL;
       const retry = await callVoice(fallbackVoice);
       if (retry.res.ok) {
         usedVoiceModel = fallbackVoice;
         res = retry.res;
         data = retry.data;
+      } else if (isTransientVoice(retry.res.status)) {
+        await new Promise((r) => setTimeout(r, 900));
+        const second = await callVoice(DEFAULT_GEMINI_MODEL);
+        if (second.res.ok) {
+          usedVoiceModel = DEFAULT_GEMINI_MODEL;
+          res = second.res;
+          data = second.data;
+        } else {
+          res = second.res;
+          data = second.data;
+        }
       }
     }
 
