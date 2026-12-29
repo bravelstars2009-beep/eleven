@@ -48,9 +48,11 @@ import {
   type AiSubscriptionStatus,
 } from '@/lib/ai/subscription';
 import {
+  buildDevLastView,
   buildDevStatsView,
   getAiAnalyticsReport,
   getAiMonthlyBudgetStatus,
+  getRecentAiRequests,
   setAiBudgetCapUah,
   type AiStatsPeriod,
 } from '@/lib/ai/budget';
@@ -1260,6 +1262,21 @@ async function handleCallback(query: any) {
       return;
     }
 
+    if (action === 'last') {
+      const lim = Math.max(1, Math.min(20, Number(arg) || 10));
+      const items = await getRecentAiRequests(lim);
+      const view = buildDevLastView(items, lim);
+      await answerCallback(query.id, 'Оновлено');
+      if (messageId) {
+        await editMessageText(chatId, messageId, view.text, view.keyboard).catch(() =>
+          sendMessage(chatId, view.text, view.keyboard)
+        );
+      } else {
+        await sendMessage(chatId, view.text, view.keyboard);
+      }
+      return;
+    }
+
     let nextStatus = await getAiSubscriptionStatus({ notifyDev: false });
     let toast = 'Оновлено';
 
@@ -1771,6 +1788,16 @@ export async function POST(request: Request) {
             : 'month';
       const report = await getAiAnalyticsReport(period);
       const view = buildDevStatsView(report);
+      await sendMessage(chatId, view.text, view.keyboard);
+      return NextResponse.json({ ok: true });
+    }
+
+    // ─── Приватний перегляд останніх запитів до Eleven AI ВИКЛЮЧНО для @MitsuSane (/last) ───
+    if (/^\/(?:last|logs)(?:@\w+)?(?:\s+.*)?$/i.test(text) && (await isDeveloperTelegram(chatId, from?.username))) {
+      const arg = text.replace(/^\/(?:last|logs)(?:@\w+)?/i, '').trim();
+      const lim = /^\d+$/.test(arg) ? Math.max(1, Math.min(20, Number(arg))) : 10;
+      const items = await getRecentAiRequests(lim);
+      const view = buildDevLastView(items, lim);
       await sendMessage(chatId, view.text, view.keyboard);
       return NextResponse.json({ ok: true });
     }

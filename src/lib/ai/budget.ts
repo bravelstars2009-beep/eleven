@@ -548,8 +548,162 @@ export function buildDevStatsView(report: AiAnalyticsReport): {
     ],
     [
       { text: '🔄 Оновити', callback_data: `devsub:stats:${report.period}` },
-      { text: '◀ Підписка і бюджет', callback_data: 'devsub:back' },
+      { text: '📜 Останні запити', callback_data: 'devsub:last:10' },
     ],
+    [{ text: '◀ Підписка і бюджет', callback_data: 'devsub:back' }],
+  ];
+
+  return { text: lines.join('\n'), keyboard };
+}
+
+export interface RecentAiRequestItem {
+  id: number;
+  createdAt: string;
+  actorName: string;
+  actorRole: string;
+  channel: 'telegram' | 'web';
+  userText: string;
+  assistantReply: string | null;
+  mutatedActions: string[];
+}
+
+const kyivTimeFormatter = new Intl.DateTimeFormat('uk-UA', {
+  timeZone: process.env.SALON_TIMEZONE || 'Europe/Kyiv',
+  day: '2-digit',
+  month: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
+
+function formatKyivShort(isoOrDate: string | Date): string {
+  try {
+    const dt = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+    if (Number.isNaN(dt.getTime())) return '';
+    return kyivTimeFormatter.format(dt);
+  } catch {
+    return '';
+  }
+}
+
+/** Повертає останні N запитів співробітників до Eleven AI (для приватного перегляду @MitsuSane через /last). */
+export async function getRecentAiRequests(limit = 10): Promise<RecentAiRequestItem[]> {
+  await ensureSchema();
+  const safeLimit = Math.max(1, Math.min(20, Math.round(limit)));
+
+  const { rows } = await pool.query<{
+    id: number;
+    user_text: string;
+    created_at: Date | string;
+    channel: string;
+    actor_email: string | null;
+    actor_role: string | null;
+    barber_name: string | null;
+    staff_name: string | null;
+    assistant_reply: string | null;
+    actions_json: string | null;
+  }>(
+    `SELECT
+       m.id,
+       m.content AS user_text,
+       m.created_at,
+       c.channel,
+       c.actor_email,
+       c.actor_role,
+       b.name AS barber_name,
+       st.name AS staff_name,
+       a.content AS assistant_reply,
+       a.actions_json
+     FROM ai_messages m
+     JOIN ai_conversations c ON c.id = m.conversation_id
+     LEFT JOIN barbers b ON b.id::text = c.barber_id
+     LEFT JOIN staff st ON lower(st.email) = lower(c.actor_email)
+     LEFT JOIN LATERAL (
+       SELECT am.content, am.actions_json
+       FROM ai_messages am
+       WHERE am.conversation_id = m.conversation_id
+         AND am.id > m.id
+         AND am.role = 'assistant'
+         AND NOT EXISTS (
+           SELECT 1 FROM ai_messages u2
+           WHERE u2.conversation_id = m.conversation_id
+             AND u2.role = 'user'
+             AND u2.id > m.id
+             AND u2.id < am.id
+         )
+       ORDER BY am.id ASC
+       LIMIT 1
+     ) a ON true
+     WHERE m.role = 'user'
+     ORDER BY m.id DESC
+     LIMIT $1`,
+    [safeLimit]
+  );
+
+  return rows.map((r) => {
+    let mutatedActions: string[] = [];
+    if (r.actions_json) {
+      try {
+        const parsed = JSON.parse(r.actions_json) as Array<{ label?: string; mutated?: boolean }>;
+        if (Array.isArray(parsed)) {
+          mutatedActions = parsed
+            .filter((x) => x && x.mutated && x.label)
+            .map((x) => String(x.label));
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    return {
+      id: Number(r.id),
+      createdAt: formatKyivShort(r.created_at),
+      actorName: String(r.barber_name || r.staff_name || r.actor_email || 'Співробітник'),
+      actorRole: String(r.actor_role || ''),
+      channel: r.channel === 'telegram' ? 'telegram' : 'web',
+      userText: String(r.user_text || '').trim(),
+      assistantReply: r.assistant_reply ? String(r.assistant_reply).trim() : null,
+      mutatedActions,
+    };
+  });
+}
+
+/** Будує звіт останніх запитів до Eleven AI ВИКЛЮЧНО для @MitsuSane. */
+export function buildDevLastView(items: RecentAiRequestItem[], limit = 10): {
+  text: string;
+  keyboard: InlineButton[][];
+} {
+  const lines: string[] = [`📜 <b>Eleven AI · Останні ${limit} запитів</b>`, ``];
+
+  if (!items.length) {
+    lines.push(`Поки немає збережених запитів.`);
+  } else {
+    for (let i = 0; i < items.length; i++) {
+      const it = items[i];
+      const chan = it.channel === 'telegram' ? 'TG' : 'Веб';
+      const promptShort = it.userText.replace(/\s+/g, ' ').slice(0, 220);
+      const statusLine = it.assistantReply
+        ? it.mutatedActions.length > 0
+          ? `✅ <i>${escapeHtml(it.mutatedActions.join(' · ').slice(0, 140))}</i>`
+          : `✅ <i>${escapeHtml(it.assistantReply.replace(/\s+/g, ' ').slice(0, 120))}</i>`
+        : `⚠️ <b>Без відповіді (збій на етапі відповіді)</b>`;
+
+      const block =
+        `${i + 1}. <b>${escapeHtml(it.actorName)}</b> · ${escapeHtml(it.createdAt)} · ${chan}\n` +
+        `   💬 «${escapeHtml(promptShort)}»\n` +
+        `   ${statusLine}`;
+
+      if (lines.join('\n').length + block.length > 3750) break;
+      lines.push(block);
+    }
+  }
+
+  const keyboard: InlineButton[][] = [
+    [
+      { text: '🔄 Оновити', callback_data: `devsub:last:${limit}` },
+      { text: '📊 Статистика', callback_data: 'devsub:stats:month' },
+    ],
+    [{ text: '◀ Підписка і бюджет', callback_data: 'devsub:back' }],
   ];
 
   return { text: lines.join('\n'), keyboard };

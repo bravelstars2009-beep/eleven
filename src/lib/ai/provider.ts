@@ -11,6 +11,7 @@ export interface AiDebugContext {
   actorKey?: string;
   actorName?: string;
   actorRole?: string;
+  userPrompt?: string;
   isDev?: boolean;
 }
 
@@ -172,6 +173,9 @@ export async function notifyDevAiError(params: {
     lines.push(
       `• <b>Хто / звідки:</b> ${escapeHtml(who || '—')}${params.debug.channel ? ` · ${escapeHtml(params.debug.channel)}` : ''}`
     );
+  }
+  if (params.debug?.userPrompt) {
+    lines.push(`• <b>Запит:</b> <i>«${escapeHtml(params.debug.userPrompt.slice(0, 300))}»</i>`);
   }
   if (params.provider || params.model) {
     lines.push(`• <b>Рушій:</b> ${escapeHtml([params.provider, params.model].filter(Boolean).join(' · '))}`);

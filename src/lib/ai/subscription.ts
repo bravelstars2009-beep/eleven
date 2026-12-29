@@ -137,7 +137,7 @@ export function buildDevSubscriptionView(
     ``,
     `<i>Команди (тільки для @MitsuSane):</i>`,
     `<code>/sub +1</code> · <code>/sub +3</code> · <code>/sub off</code> · <code>/sub 2027-03-01</code>`,
-    `<code>/budget 50</code> · <code>/budget off</code> · <code>/stats</code> — аналітика по майстрах`
+    `<code>/budget 50</code> · <code>/stats</code> · <code>/last</code> — останні запити`
   );
 
   const keyboard: InlineButton[][] = [
@@ -162,7 +162,10 @@ export function buildDevSubscriptionView(
         ? { text: '🔓 Зняти ліміт грн', callback_data: 'devsub:budget:off' }
         : { text: '🛡 Ліміт 50 грн', callback_data: 'devsub:budget:50' },
     ]);
-    keyboard.push([{ text: '📊 Статистика по людях', callback_data: 'devsub:stats:month' }]);
+    keyboard.push([
+      { text: '📊 Статистика', callback_data: 'devsub:stats:month' },
+      { text: '📜 Останні запити', callback_data: 'devsub:last:10' },
+    ]);
   }
 
   return { text: lines.join('\n'), keyboard };

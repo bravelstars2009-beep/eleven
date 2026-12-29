@@ -476,6 +476,7 @@ export async function runAiTurn(params: {
       actorKey: canonicalActorKey,
       actorName: resolvedName,
       actorRole: roleLabel(params.actor.role),
+      userPrompt: text.slice(0, 350),
       isDev,
     }
   );
