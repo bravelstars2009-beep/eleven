@@ -1,14 +1,18 @@
 import pool from '@/lib/db';
+import { ensureSchema } from '@/lib/schema';
 import { salonNow } from '@/lib/clock';
-import { escapeHtml, notifyDeveloperOnly } from '@/lib/telegram';
+import { escapeHtml, notifyDeveloperOnly, type InlineButton } from '@/lib/telegram';
 
 /** Орієнтовний курс UAH/USD для локального лічильника витрат (із невеликим запасом). */
 export const AI_UAH_PER_USD = 43;
 export const DEFAULT_AI_BUDGET_CAP_UAH = 50;
 
+export type AiStatsPeriod = 'today' | 'month' | 'all';
+
 export interface AiMonthlyUsage {
   month: string;
   requests: number;
+  messages: number;
   inputTokens: number;
   cachedTokens: number;
   outputTokens: number;
@@ -20,6 +24,46 @@ export interface AiBudgetStatus extends AiMonthlyUsage {
   costUah: number;
   capUah: number | null; // null = вимкнено
   exceeded: boolean;
+}
+
+export interface AiActorStatsRow {
+  actorKey: string;
+  actorName: string;
+  actorRole: string;
+  messages: number;
+  voiceCount: number;
+  apiCalls: number;
+  tgMessages: number;
+  webMessages: number;
+  inputTokens: number;
+  cachedTokens: number;
+  outputTokens: number;
+  audioTokens: number;
+  totalTokens: number;
+  costUsd: number;
+  costUah: number;
+  peakSmsPerMin: number;
+  peakApiPerMin: number;
+}
+
+export interface AiAnalyticsReport {
+  period: AiStatsPeriod;
+  periodLabel: string;
+  capUah: number | null;
+  totalMessages: number;
+  totalVoice: number;
+  totalApiCalls: number;
+  totalInputTokens: number;
+  totalCachedTokens: number;
+  totalOutputTokens: number;
+  totalTokens: number;
+  totalCostUsd: number;
+  totalCostUah: number;
+  salonPeakSmsPerMin: number;
+  salonPeakApiPerMin: number;
+  salonPeakMinute: string | null;
+  salonPeakUsers: number;
+  actors: AiActorStatsRow[];
 }
 
 interface ModelRatesPer1M {
@@ -69,38 +113,6 @@ export function estimateCallCostUsd(params: {
   );
 }
 
-function currentMonthKey(): { month: string; key: string } {
-  const month = salonNow().date.slice(0, 7); // YYYY-MM
-  return { month, key: `ai_usage_${month}` };
-}
-
-function parseUsageRow(month: string, raw?: string | null): AiMonthlyUsage {
-  const empty: AiMonthlyUsage = {
-    month,
-    requests: 0,
-    inputTokens: 0,
-    cachedTokens: 0,
-    outputTokens: 0,
-    audioTokens: 0,
-    costUsd: 0,
-  };
-  if (!raw) return empty;
-  try {
-    const parsed = JSON.parse(raw) as Partial<AiMonthlyUsage>;
-    return {
-      month,
-      requests: Math.max(0, Number(parsed.requests) || 0),
-      inputTokens: Math.max(0, Number(parsed.inputTokens) || 0),
-      cachedTokens: Math.max(0, Number(parsed.cachedTokens) || 0),
-      outputTokens: Math.max(0, Number(parsed.outputTokens) || 0),
-      audioTokens: Math.max(0, Number(parsed.audioTokens) || 0),
-      costUsd: Math.max(0, Number(parsed.costUsd) || 0),
-    };
-  } catch {
-    return empty;
-  }
-}
-
 export async function getAiBudgetCapUah(): Promise<number | null> {
   const { rows } = await pool
     .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'ai_budget_cap_uah' LIMIT 1`)
@@ -123,65 +135,123 @@ export async function setAiBudgetCapUah(capUah: number | null): Promise<number |
   return val === 'off' ? null : Number(val);
 }
 
+/** Повертає витрату салону за поточний місяць (тести @MitsuSane з is_dev=true НЕ враховуються). */
 export async function getAiMonthlyBudgetStatus(): Promise<AiBudgetStatus> {
-  const { month, key } = currentMonthKey();
-  const [{ rows }, capUah] = await Promise.all([
+  await ensureSchema();
+  const month = salonNow().date.slice(0, 7);
+
+  const [aggRes, capUah] = await Promise.all([
     pool
-      .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = $1 LIMIT 1`, [key])
-      .catch(() => ({ rows: [] as { value: string }[] })),
+      .query<{
+        requests: string;
+        messages: string;
+        input_tokens: string;
+        cached_tokens: string;
+        output_tokens: string;
+        audio_tokens: string;
+        cost_usd: string;
+      }>(
+        `SELECT
+           COUNT(*)::text AS requests,
+           COUNT(*) FILTER (WHERE is_user_turn)::text AS messages,
+           COALESCE(SUM(input_tokens), 0)::text AS input_tokens,
+           COALESCE(SUM(cached_tokens), 0)::text AS cached_tokens,
+           COALESCE(SUM(output_tokens), 0)::text AS output_tokens,
+           COALESCE(SUM(audio_tokens), 0)::text AS audio_tokens,
+           COALESCE(SUM(cost_usd), 0)::text AS cost_usd
+         FROM ai_usage_events
+         WHERE month = $1 AND is_dev = false`,
+        [month]
+      )
+      .catch(() => ({ rows: [] as Array<Record<string, string>> })),
     getAiBudgetCapUah(),
   ]);
 
-  const usage = parseUsageRow(month, rows[0]?.value);
-  const costUah = Math.round(usage.costUsd * AI_UAH_PER_USD * 100) / 100;
+  const r = aggRes.rows[0] || {};
+  const costUsd = Math.max(0, Number(r.cost_usd) || 0);
+  const costUah = Math.round(costUsd * AI_UAH_PER_USD * 100) / 100;
   const exceeded = capUah !== null && costUah >= capUah;
 
   return {
-    ...usage,
+    month,
+    requests: Math.max(0, Number(r.requests) || 0),
+    messages: Math.max(0, Number(r.messages) || 0),
+    inputTokens: Math.max(0, Number(r.input_tokens) || 0),
+    cachedTokens: Math.max(0, Number(r.cached_tokens) || 0),
+    outputTokens: Math.max(0, Number(r.output_tokens) || 0),
+    audioTokens: Math.max(0, Number(r.audio_tokens) || 0),
+    costUsd,
     costUah,
     capUah,
     exceeded,
   };
 }
 
-/** Записує фактичні токени відповіді API у місячний лічильник та попереджає @MitsuSane на 80% / 100% бюджету. */
+/**
+ * Записує кожен виклик API з привʼязкою до співробітника, хвилини та каналу.
+ * Події від @MitsuSane позначаються is_dev=true і НЕ впливають на бюджет та звіти салону.
+ */
 export async function recordAiUsage(params: {
   model: string;
   inputTokens?: number;
   cachedTokens?: number;
   outputTokens?: number;
   audioTokens?: number;
+  actorKey?: string;
+  actorName?: string;
+  actorRole?: string;
+  channel?: string;
+  kind?: 'chat' | 'voice';
+  isUserTurn?: boolean;
+  isDev?: boolean;
 }): Promise<void> {
   try {
-    const { month, key } = currentMonthKey();
-    const deltaUsd = estimateCallCostUsd(params);
-    const { rows } = await pool.query<{ value: string }>(
-      `SELECT value FROM site_settings WHERE key = $1 LIMIT 1`,
-      [key]
-    );
-    const cur = parseUsageRow(month, rows[0]?.value);
-    const next: AiMonthlyUsage = {
-      month,
-      requests: cur.requests + 1,
-      inputTokens: cur.inputTokens + Math.max(0, Number(params.inputTokens) || 0),
-      cachedTokens: cur.cachedTokens + Math.max(0, Number(params.cachedTokens) || 0),
-      outputTokens: cur.outputTokens + Math.max(0, Number(params.outputTokens) || 0),
-      audioTokens: cur.audioTokens + Math.max(0, Number(params.audioTokens) || 0),
-      costUsd: Math.round((cur.costUsd + deltaUsd) * 1_000_000) / 1_000_000,
-    };
+    await ensureSchema();
+    const now = salonNow();
+    const day = now.date;
+    const month = day.slice(0, 7);
+    const minuteBucket = `${day} ${now.time}`;
+    const deltaUsd = Math.round(estimateCallCostUsd(params) * 1_000_000) / 1_000_000;
+    const isDev = Boolean(params.isDev);
+
+    const rawChan = String(params.channel || '').toLowerCase();
+    const normalizedChannel = rawChan.includes('telegram') || rawChan === 'tg' ? 'telegram' : 'web';
+    const actorName = String(params.actorName || 'Співробітник').trim().slice(0, 80) || 'Співробітник';
+    const actorKey =
+      String(params.actorKey || '').trim().slice(0, 100) ||
+      `name:${actorName.toLowerCase()}`;
 
     await pool.query(
-      `INSERT INTO site_settings (key, value) VALUES ($1, $2)
-       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-      [key, JSON.stringify(next)]
+      `INSERT INTO ai_usage_events
+         (day, month, minute_bucket, actor_key, actor_name, actor_role, channel, kind, model,
+          input_tokens, cached_tokens, output_tokens, audio_tokens, cost_usd, is_user_turn, is_dev)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)`,
+      [
+        day,
+        month,
+        minuteBucket,
+        actorKey,
+        actorName,
+        params.actorRole ? String(params.actorRole).slice(0, 40) : null,
+        normalizedChannel,
+        params.kind === 'voice' ? 'voice' : 'chat',
+        String(params.model || 'unknown').slice(0, 80),
+        Math.max(0, Math.round(Number(params.inputTokens) || 0)),
+        Math.max(0, Math.round(Number(params.cachedTokens) || 0)),
+        Math.max(0, Math.round(Number(params.outputTokens) || 0)),
+        Math.max(0, Math.round(Number(params.audioTokens) || 0)),
+        deltaUsd,
+        Boolean(params.isUserTurn),
+        isDev,
+      ]
     );
 
-    const capUah = await getAiBudgetCapUah();
-    if (capUah === null) return;
+    if (isDev) return;
 
-    const costUah = Math.round(next.costUsd * AI_UAH_PER_USD * 10) / 10;
-    const pct = Math.round((costUah / capUah) * 100);
+    const status = await getAiMonthlyBudgetStatus();
+    if (status.capUah === null) return;
 
+    const pct = Math.round((status.costUah / status.capUah) * 100);
     if (pct >= 80 && pct < 100) {
       const warnKey = `ai_budget_warn80_${month}`;
       const { rowCount } = await pool.query(
@@ -191,8 +261,8 @@ export async function recordAiUsage(params: {
       if (rowCount) {
         void notifyDeveloperOnly(
           `💸 <b>Eleven AI · Бюджет API (${escapeHtml(month)})</b>\n\n` +
-            `Використано <b>${pct}%</b> ліміту: <b>~${costUah} грн</b> із ${capUah} грн (${next.requests} запитів).\n` +
-            `<i>Якщо ключ на безкоштовному тарифі Google AI Studio — списання $0; змінити ліміт: <code>/budget 100</code> або <code>/budget off</code>.</i>`,
+            `Салон використав <b>${pct}%</b> ліміту: <b>~${status.costUah.toFixed(1)} грн</b> із ${status.capUah} грн (${status.messages} смс).\n` +
+            `Деталі по кожному майстру: /stats`,
           warnKey
         );
       }
@@ -204,30 +274,274 @@ export async function recordAiUsage(params: {
       );
       if (rowCount) {
         void notifyDeveloperOnly(
-          `🛑 <b>Eleven AI · Досягнуто ліміт бюджету (${capUah} грн/міс)</b>\n\n` +
-            `Орієнтовна витрата за ${escapeHtml(month)}: <b>~${costUah} грн</b> (~$${next.costUsd.toFixed(2)}, ${next.requests} запитів).\n` +
-            `Запити до API автоматично зупинено, щоб не вийти за бюджет.\n\n` +
-            `Змінити ліміт: <code>/budget 80</code> або <code>/budget off</code> (якщо на Free Tier).`,
+          `🛑 <b>Eleven AI · Досягнуто ліміт бюджету (${status.capUah} грн/міс)</b>\n\n` +
+            `Витрата салону за ${escapeHtml(month)}: <b>~${status.costUah.toFixed(1)} грн</b> (~$${status.costUsd.toFixed(2)}, ${status.messages} смс).\n` +
+            `Запити персоналу автоматично зупинено.\n\n` +
+            `Аналітика: /stats · Змінити ліміт: <code>/budget 80</code> або <code>/budget off</code>.`,
           stopKey
         );
       }
     }
-  } catch {
-    /* non-critical */
+  } catch (err) {
+    console.error('recordAiUsage error:', err);
   }
 }
 
-/** Видаляє будь-які зайві витрати: якщо місячний ліміт у грн вичерпано — повертає статус перевищення. */
-export async function checkAiBudgetExceeded(): Promise<{ exceeded: boolean; status: AiBudgetStatus }> {
+/** Перевіряє місячний ліміт у грн (для @MitsuSane перевірка пропускається). */
+export async function checkAiBudgetExceeded(isDev = false): Promise<{ exceeded: boolean; status: AiBudgetStatus }> {
   const status = await getAiMonthlyBudgetStatus();
+  if (isDev) {
+    return { exceeded: false, status };
+  }
   if (status.exceeded) {
     const today = salonNow().date;
     void notifyDeveloperOnly(
       `🛑 <b>Eleven AI заблоковано лімітом бюджету</b>\n\n` +
-        `За ${escapeHtml(status.month)} нараховано ~<b>${status.costUah.toFixed(1)} грн</b> (ліміт: ${status.capUah} грн).\n` +
-        `Щоб підняти або зняти ліміт: <code>/budget 80</code> або <code>/budget off</code>.`,
+        `За ${escapeHtml(status.month)} салон витратив ~<b>${status.costUah.toFixed(1)} грн</b> (ліміт: ${status.capUah} грн).\n` +
+        `Дивитись по майстрах: /stats · Підняти: <code>/budget 80</code> або <code>/budget off</code>.`,
       `ai-budget-blocked:${today}`
     );
   }
   return { exceeded: status.exceeded, status };
+}
+
+/** Збирає повну аналітику витрат по кожному співробітнику та пікове навантаження за 1 хвилину. */
+export async function getAiAnalyticsReport(period: AiStatsPeriod = 'month'): Promise<AiAnalyticsReport> {
+  await ensureSchema();
+  const now = salonNow();
+  const today = now.date;
+  const month = today.slice(0, 7);
+
+  let whereSql = `is_dev = false`;
+  const params: string[] = [];
+  let periodLabel = 'за весь час';
+
+  if (period === 'today') {
+    whereSql += ` AND day = $1`;
+    params.push(today);
+    const [y, m, d] = today.split('-');
+    periodLabel = `сьогодні (${d}.${m}.${y})`;
+  } else if (period === 'month') {
+    whereSql += ` AND month = $1`;
+    params.push(month);
+    periodLabel = `за ${month}`;
+  }
+
+  const [actorsRes, actorPeaksRes, salonPeakRes, capUah] = await Promise.all([
+    pool.query<{
+      actor_key: string;
+      actor_name: string;
+      actor_role: string | null;
+      messages: string;
+      voice_count: string;
+      api_calls: string;
+      tg_messages: string;
+      web_messages: string;
+      input_tokens: string;
+      cached_tokens: string;
+      output_tokens: string;
+      audio_tokens: string;
+      cost_usd: string;
+    }>(
+      `SELECT
+         actor_key,
+         (ARRAY_AGG(actor_name ORDER BY id DESC))[1] AS actor_name,
+         (ARRAY_AGG(actor_role ORDER BY id DESC) FILTER (WHERE actor_role IS NOT NULL))[1] AS actor_role,
+         COUNT(*) FILTER (WHERE is_user_turn)::text AS messages,
+         COUNT(*) FILTER (WHERE kind = 'voice')::text AS voice_count,
+         COUNT(*)::text AS api_calls,
+         COUNT(*) FILTER (WHERE is_user_turn AND channel = 'telegram')::text AS tg_messages,
+         COUNT(*) FILTER (WHERE is_user_turn AND channel = 'web')::text AS web_messages,
+         COALESCE(SUM(input_tokens), 0)::text AS input_tokens,
+         COALESCE(SUM(cached_tokens), 0)::text AS cached_tokens,
+         COALESCE(SUM(output_tokens), 0)::text AS output_tokens,
+         COALESCE(SUM(audio_tokens), 0)::text AS audio_tokens,
+         COALESCE(SUM(cost_usd), 0)::text AS cost_usd
+       FROM ai_usage_events
+       WHERE ${whereSql}
+       GROUP BY actor_key
+       ORDER BY SUM(cost_usd) DESC, COUNT(*) DESC`,
+      params
+    ),
+    pool.query<{
+      actor_key: string;
+      peak_sms: string;
+      peak_api: string;
+    }>(
+      `SELECT
+         actor_key,
+         COALESCE(MAX(sms_in_min), 0)::text AS peak_sms,
+         COALESCE(MAX(api_in_min), 0)::text AS peak_api
+       FROM (
+         SELECT
+           actor_key,
+           minute_bucket,
+           COUNT(*) FILTER (WHERE is_user_turn)::int AS sms_in_min,
+           COUNT(*)::int AS api_in_min
+         FROM ai_usage_events
+         WHERE ${whereSql}
+         GROUP BY actor_key, minute_bucket
+       ) sub
+       GROUP BY actor_key`,
+      params
+    ),
+    pool.query<{
+      minute_bucket: string;
+      sms_in_min: string;
+      api_in_min: string;
+      active_users: string;
+    }>(
+      `SELECT
+         minute_bucket,
+         COUNT(*) FILTER (WHERE is_user_turn)::text AS sms_in_min,
+         COUNT(*)::text AS api_in_min,
+         COUNT(DISTINCT actor_key)::text AS active_users
+       FROM ai_usage_events
+       WHERE ${whereSql}
+       GROUP BY minute_bucket
+       ORDER BY COUNT(*) DESC, COUNT(*) FILTER (WHERE is_user_turn) DESC
+       LIMIT 1`,
+      params
+    ),
+    getAiBudgetCapUah(),
+  ]);
+
+  const peakMap = new Map(
+    actorPeaksRes.rows.map((r) => [
+      r.actor_key,
+      { peakSms: Number(r.peak_sms) || 0, peakApi: Number(r.peak_api) || 0 },
+    ])
+  );
+
+  const actors: AiActorStatsRow[] = actorsRes.rows.map((r) => {
+    const inputTokens = Number(r.input_tokens) || 0;
+    const cachedTokens = Number(r.cached_tokens) || 0;
+    const outputTokens = Number(r.output_tokens) || 0;
+    const audioTokens = Number(r.audio_tokens) || 0;
+    const costUsd = Number(r.cost_usd) || 0;
+    const peaks = peakMap.get(r.actor_key) || { peakSms: 0, peakApi: 0 };
+    return {
+      actorKey: r.actor_key,
+      actorName: r.actor_name || 'Співробітник',
+      actorRole: r.actor_role || '',
+      messages: Number(r.messages) || 0,
+      voiceCount: Number(r.voice_count) || 0,
+      apiCalls: Number(r.api_calls) || 0,
+      tgMessages: Number(r.tg_messages) || 0,
+      webMessages: Number(r.web_messages) || 0,
+      inputTokens,
+      cachedTokens,
+      outputTokens,
+      audioTokens,
+      totalTokens: inputTokens + outputTokens,
+      costUsd,
+      costUah: Math.round(costUsd * AI_UAH_PER_USD * 100) / 100,
+      peakSmsPerMin: peaks.peakSms,
+      peakApiPerMin: peaks.peakApi,
+    };
+  });
+
+  const totalMessages = actors.reduce((s, a) => s + a.messages, 0);
+  const totalVoice = actors.reduce((s, a) => s + a.voiceCount, 0);
+  const totalApiCalls = actors.reduce((s, a) => s + a.apiCalls, 0);
+  const totalInputTokens = actors.reduce((s, a) => s + a.inputTokens, 0);
+  const totalCachedTokens = actors.reduce((s, a) => s + a.cachedTokens, 0);
+  const totalOutputTokens = actors.reduce((s, a) => s + a.outputTokens, 0);
+  const totalCostUsd = actors.reduce((s, a) => s + a.costUsd, 0);
+  const totalCostUah = Math.round(totalCostUsd * AI_UAH_PER_USD * 100) / 100;
+
+  const peakRow = salonPeakRes.rows[0];
+  return {
+    period,
+    periodLabel,
+    capUah,
+    totalMessages,
+    totalVoice,
+    totalApiCalls,
+    totalInputTokens,
+    totalCachedTokens,
+    totalOutputTokens,
+    totalTokens: totalInputTokens + totalOutputTokens,
+    totalCostUsd,
+    totalCostUah,
+    salonPeakSmsPerMin: Number(peakRow?.sms_in_min) || 0,
+    salonPeakApiPerMin: Number(peakRow?.api_in_min) || 0,
+    salonPeakMinute: peakRow?.minute_bucket || null,
+    salonPeakUsers: Number(peakRow?.active_users) || 0,
+    actors,
+  };
+}
+
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  return String(n);
+}
+
+function fmtMinuteShort(minuteBucket: string | null): string {
+  if (!minuteBucket) return '—';
+  const [datePart, timePart] = minuteBucket.split(' ');
+  const parts = (datePart || '').split('-');
+  if (parts.length === 3) {
+    return `${parts[2]}.${parts[1]} о ${timePart || ''}`;
+  }
+  return minuteBucket;
+}
+
+/** Будує звіт по кожному співробітнику і піках за хвилину ВИКЛЮЧНО для @MitsuSane. */
+export function buildDevStatsView(report: AiAnalyticsReport): {
+  text: string;
+  keyboard: InlineButton[][];
+} {
+  const lines: string[] = [
+    `📊 <b>Eleven AI · Аналітика (${escapeHtml(report.periodLabel)})</b>`,
+    `<i>Тести @MitsuSane автоматично виключені зі статистики й бюджету.</i>`,
+    ``,
+  ];
+
+  if (report.totalApiCalls === 0) {
+    lines.push(`Поки немає жодного запиту від співробітників салону за цей період.`);
+  } else {
+    const capPart =
+      report.period === 'month' && report.capUah !== null ? ` / ліміт ${report.capUah} грн` : '';
+    lines.push(
+      `<b>Загалом по салону:</b>`,
+      `• <b>Повідомлень:</b> ${report.totalMessages}${report.totalVoice > 0 ? ` (🎙 голос: ${report.totalVoice})` : ''} · API-запитів: ${report.totalApiCalls}`,
+      `• <b>Токени:</b> ${fmtTokens(report.totalTokens)} (вх ${fmtTokens(report.totalInputTokens)} · кеш ${fmtTokens(report.totalCachedTokens)} · вих ${fmtTokens(report.totalOutputTokens)})`,
+      `• <b>Витрата:</b> ~<b>${report.totalCostUah.toFixed(2)} грн</b> (~$${report.totalCostUsd.toFixed(3)})${capPart}`,
+      `• ⚡ <b>Пік салону за 1 хв:</b> <b>${report.salonPeakSmsPerMin} смс/хв</b> (${report.salonPeakApiPerMin} API/хв) · ${escapeHtml(fmtMinuteShort(report.salonPeakMinute))}${report.salonPeakUsers > 1 ? ` · одночасно ${report.salonPeakUsers} чол.` : ''}`,
+      ``,
+      `<b>По кожному співробітнику:</b>`
+    );
+
+    report.actors.slice(0, 15).forEach((a, idx) => {
+      const roleTag = a.actorRole ? ` (${escapeHtml(a.actorRole)})` : '';
+      const voicePart = a.voiceCount > 0 ? ` · 🎙 ${a.voiceCount}` : '';
+      const chanParts: string[] = [];
+      if (a.tgMessages > 0) chanParts.push(`TG: ${a.tgMessages}`);
+      if (a.webMessages > 0) chanParts.push(`Веб: ${a.webMessages}`);
+      const chanStr = chanParts.length ? ` · ${chanParts.join(', ')}` : '';
+
+      lines.push(
+        `${idx + 1}. <b>${escapeHtml(a.actorName)}</b>${roleTag}`,
+        `   • ${a.messages} смс${voicePart} · пік <b>${a.peakSmsPerMin} смс/хв</b> (${a.peakApiPerMin} API/хв)`,
+        `   • ${fmtTokens(a.totalTokens)} ток · ~<b>${a.costUah.toFixed(2)} грн</b>${chanStr}`
+      );
+    });
+  }
+
+  const mark = (p: AiStatsPeriod, label: string) => (report.period === p ? `• ${label} •` : label);
+  const keyboard: InlineButton[][] = [
+    [
+      { text: mark('today', '📅 Сьогодні'), callback_data: 'devsub:stats:today' },
+      { text: mark('month', '📆 Місяць'), callback_data: 'devsub:stats:month' },
+      { text: mark('all', '🗂 Увесь час'), callback_data: 'devsub:stats:all' },
+    ],
+    [
+      { text: '🔄 Оновити', callback_data: `devsub:stats:${report.period}` },
+      { text: '◀ Підписка і бюджет', callback_data: 'devsub:back' },
+    ],
+  ];
+
+  return { text: lines.join('\n'), keyboard };
 }

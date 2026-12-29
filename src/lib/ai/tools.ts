@@ -32,6 +32,7 @@ export interface AiActorContext {
   branchId: number | null;
   channel: 'web' | 'telegram';
   telegramChatId?: string | null;
+  isDev?: boolean;
 }
 
 export interface AiExecutedAction {

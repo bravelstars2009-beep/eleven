@@ -3,6 +3,7 @@ import pool from '@/lib/db';
 import { ensureSchema } from '@/lib/schema';
 import { currentStaff } from '@/lib/auth';
 import { roleLabel } from '@/lib/roles';
+import { isDeveloperActor } from '@/lib/telegram';
 import { AI_GENERIC_ERROR, AiReportedError, notifyDevAiError, transcribeAudio } from '@/lib/ai/provider';
 import { AiSubscriptionExpiredError, assertAiSubscriptionActive } from '@/lib/ai/subscription';
 
@@ -17,10 +18,21 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
 
+  const isDev = await isDeveloperActor({
+    telegramChatId: staff.telegramId,
+    email: staff.email,
+  });
+
+  const actorKey = staff.barberId
+    ? `barber:${staff.barberId}`
+    : `email:${staff.email.toLowerCase()}`;
+
   const debug = {
     channel: 'Веб-чат (голос)',
+    actorKey,
     actorName: staff.name || staff.email,
     actorRole: roleLabel(staff.role),
+    isDev,
   };
 
   try {
@@ -58,8 +70,13 @@ export async function POST(req: NextRequest) {
     }
 
     const { rows: barbers } = await pool
-      .query<{ name: string }>(`SELECT name FROM barbers ORDER BY id ASC`)
-      .catch(() => ({ rows: [] as { name: string }[] }));
+      .query<{ id: number; name: string }>(`SELECT id, name FROM barbers ORDER BY id ASC`)
+      .catch(() => ({ rows: [] as { id: number; name: string }[] }));
+
+    if (staff.barberId) {
+      const own = barbers.find((b) => String(b.id) === String(staff.barberId));
+      if (own?.name) debug.actorName = own.name;
+    }
 
     const text = await transcribeAudio({
       audioBuffer,

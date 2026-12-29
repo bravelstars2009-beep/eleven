@@ -128,7 +128,7 @@ export function buildDevSubscriptionView(
     const b = extra.budget;
     const capLabel = b.capUah !== null ? `<b>${b.capUah} грн/міс</b> 🛡${b.exceeded ? ' (СТОП)' : ''}` : 'вимкнено (Free Tier)';
     lines.push(
-      `• <b>Витрата (${escapeHtml(b.month)}):</b> ~<b>${b.costUah.toFixed(1)} грн</b> (~$${b.costUsd.toFixed(3)} · ${b.requests} зап.)`
+      `• <b>Витрата салону (${escapeHtml(b.month)}):</b> ~<b>${b.costUah.toFixed(2)} грн</b> (~$${b.costUsd.toFixed(3)} · ${b.messages} смс)`
     );
     lines.push(`• <b>Ліміт бюджету:</b> ${capLabel}`);
   }
@@ -137,7 +137,7 @@ export function buildDevSubscriptionView(
     ``,
     `<i>Команди (тільки для @MitsuSane):</i>`,
     `<code>/sub +1</code> · <code>/sub +3</code> · <code>/sub off</code> · <code>/sub 2027-03-01</code>`,
-    `<code>/budget 50</code> — жорсткий ліміт 50 грн/міс · <code>/budget off</code> — зняти`
+    `<code>/budget 50</code> · <code>/budget off</code> · <code>/stats</code> — аналітика по майстрах`
   );
 
   const keyboard: InlineButton[][] = [
@@ -162,6 +162,7 @@ export function buildDevSubscriptionView(
         ? { text: '🔓 Зняти ліміт грн', callback_data: 'devsub:budget:off' }
         : { text: '🛡 Ліміт 50 грн', callback_data: 'devsub:budget:50' },
     ]);
+    keyboard.push([{ text: '📊 Статистика по людях', callback_data: 'devsub:stats:month' }]);
   }
 
   return { text: lines.join('\n'), keyboard };

@@ -374,6 +374,44 @@ export async function isDeveloperTelegram(chatId: string, username?: string | nu
 }
 
 /**
+ * Визначає, чи є користувач розробником @MitsuSane (і в Telegram, і у веб-кабінеті),
+ * щоб його тести не рахувалися у витратах та статистиці салону.
+ */
+export async function isDeveloperActor(params: {
+  telegramChatId?: string | null;
+  username?: string | null;
+  email?: string | null;
+}): Promise<boolean> {
+  if (normalizeUsername(params.username) === DEV_USERNAME) return true;
+
+  const devChatId = await resolveDeveloperChatId();
+  const cleanChatId = String(params.telegramChatId || '').trim();
+  if (devChatId && cleanChatId && cleanChatId === devChatId) return true;
+
+  const cleanEmail = String(params.email || '').trim().toLowerCase();
+  if (cleanEmail) {
+    const envDevEmail = String(process.env.DEV_EMAIL || '').trim().toLowerCase();
+    if (envDevEmail && cleanEmail === envDevEmail) return true;
+
+    const { rows } = await pool
+      .query(
+        `SELECT 1 FROM telegram_links
+         WHERE lower(email) = $1
+           AND (
+             lower(replace(COALESCE(username, ''), '@', '')) = $2
+             OR ($3 <> '' AND telegramId = $3)
+           )
+         LIMIT 1`,
+        [cleanEmail, DEV_USERNAME, devChatId || '']
+      )
+      .catch(() => ({ rows: [] }));
+    if (rows.length > 0) return true;
+  }
+
+  return false;
+}
+
+/**
  * Надсилає приватний технічний звіт ВИКЛЮЧНО у Telegram @MitsuSane (із захистом від спаму).
  * Нікому іншому (іншим адмінам чи майстрам) повідомлення не надсилається.
  */

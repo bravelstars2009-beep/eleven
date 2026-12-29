@@ -8,8 +8,10 @@ export type AiProviderKind = 'gemini' | 'openai';
 
 export interface AiDebugContext {
   channel?: string;
+  actorKey?: string;
   actorName?: string;
   actorRole?: string;
+  isDev?: boolean;
 }
 
 export class AiReportedError extends Error {
@@ -317,7 +319,11 @@ function geminiThinkingConfig(model: string): Record<string, unknown> {
   return {};
 }
 
-function recordGeminiUsage(model: string, usage?: GeminiUsageMetadata): void {
+function recordGeminiUsage(
+  model: string,
+  usage: GeminiUsageMetadata | undefined,
+  meta: { debug?: AiDebugContext; kind: 'chat' | 'voice'; isUserTurn: boolean }
+): void {
   if (!usage) return;
   const audioTokens = Array.isArray(usage.promptTokensDetails)
     ? usage.promptTokensDetails
@@ -330,6 +336,13 @@ function recordGeminiUsage(model: string, usage?: GeminiUsageMetadata): void {
     cachedTokens: Number(usage.cachedContentTokenCount) || 0,
     outputTokens: (Number(usage.candidatesTokenCount) || 0) + (Number(usage.thoughtsTokenCount) || 0),
     audioTokens,
+    actorKey: meta.debug?.actorKey,
+    actorName: meta.debug?.actorName,
+    actorRole: meta.debug?.actorRole,
+    channel: meta.debug?.channel,
+    kind: meta.kind,
+    isUserTurn: meta.isUserTurn,
+    isDev: Boolean(meta.debug?.isDev),
   });
 }
 
@@ -427,7 +440,11 @@ async function runGeminiLoop(
       });
     }
 
-    recordGeminiUsage(activeModel, data.usageMetadata);
+    recordGeminiUsage(activeModel, data.usageMetadata, {
+      debug,
+      kind: 'chat',
+      isUserTurn: step === 0,
+    });
 
     const candidate = data?.candidates?.[0];
     const modelContent = candidate?.content;
@@ -446,7 +463,7 @@ async function runGeminiLoop(
       };
     }
 
-    // Зберігаємо оригінальні parts моделі (включно з thoughtSignature для Gemini 2.5!)
+    // Зберігаємо оригінальні parts моделі (включно з thoughtSignature для Gemini 2.5+)
     contents.push({
       role: 'model',
       parts,
@@ -555,6 +572,13 @@ async function runOpenAiLoop(
         model: config.model,
         inputTokens: Number(data.usage.prompt_tokens) || 0,
         outputTokens: Number(data.usage.completion_tokens) || 0,
+        actorKey: debug?.actorKey,
+        actorName: debug?.actorName,
+        actorRole: debug?.actorRole,
+        channel: debug?.channel,
+        kind: 'chat',
+        isUserTurn: step === 0,
+        isDev: Boolean(debug?.isDev),
       });
     }
 
@@ -616,7 +640,7 @@ export async function runAiConversation(
   debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   await assertAiSubscriptionActive();
-  const budget = await checkAiBudgetExceeded();
+  const budget = await checkAiBudgetExceeded(Boolean(debug?.isDev));
   if (budget.exceeded) {
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
@@ -663,7 +687,7 @@ export async function testAiConnection(): Promise<{
       [{ role: 'user', content: 'Ping' }],
       [],
       { executeTool: async () => ({ ok: true }) },
-      { channel: 'Налаштування (тест)' }
+      { channel: 'Налаштування (тест)', isDev: true }
     );
     return { ok: true, provider: out.provider, model: out.model, reply: out.text };
   } catch (err: unknown) {
@@ -721,7 +745,7 @@ export async function transcribeAudio(params: {
   debug?: AiDebugContext;
 }): Promise<string> {
   await assertAiSubscriptionActive();
-  const budget = await checkAiBudgetExceeded();
+  const budget = await checkAiBudgetExceeded(Boolean(params.debug?.isDev));
   if (budget.exceeded) {
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
@@ -815,7 +839,11 @@ export async function transcribeAudio(params: {
       });
     }
 
-    recordGeminiUsage(usedVoiceModel, data.usageMetadata);
+    recordGeminiUsage(usedVoiceModel, data.usageMetadata, {
+      debug: params.debug,
+      kind: 'voice',
+      isUserTurn: false,
+    });
 
     const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
     return parts

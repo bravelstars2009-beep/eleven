@@ -517,6 +517,31 @@ const DDL = `
     expires_at TIMESTAMP NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_ai_confirm_exp ON ai_pending_confirmations (expires_at);
+
+  /* ─── Аналітика витрат ШІ по кожному співробітнику та пікове навантаження за хвилину ─── */
+  CREATE TABLE IF NOT EXISTS ai_usage_events (
+    id SERIAL PRIMARY KEY,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    day TEXT NOT NULL,
+    month TEXT NOT NULL,
+    minute_bucket TEXT NOT NULL,
+    actor_key TEXT NOT NULL,
+    actor_name TEXT NOT NULL,
+    actor_role TEXT,
+    channel TEXT NOT NULL DEFAULT 'web',
+    kind TEXT NOT NULL DEFAULT 'chat',
+    model TEXT NOT NULL,
+    input_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    output_tokens INTEGER NOT NULL DEFAULT 0,
+    audio_tokens INTEGER NOT NULL DEFAULT 0,
+    cost_usd NUMERIC(12,6) NOT NULL DEFAULT 0,
+    is_user_turn BOOLEAN NOT NULL DEFAULT false,
+    is_dev BOOLEAN NOT NULL DEFAULT false
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_month ON ai_usage_events (month, is_dev);
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage_events (day, is_dev);
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_minute ON ai_usage_events (month, is_dev, minute_bucket);
 `;
 
 export async function ensureSchema(): Promise<void> {

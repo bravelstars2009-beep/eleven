@@ -3,6 +3,7 @@ import { ensureSchema } from '@/lib/schema';
 import { roleLabel } from '@/lib/roles';
 import { salonNow } from '@/lib/clock';
 import { formatHumanDateUK, shiftDateISO, WEEKDAYS_SHORT_UK, weekdayIndex } from '@/lib/slots';
+import { isDeveloperActor } from '@/lib/telegram';
 import { runAiConversation, type AiChatMessage } from './provider';
 import { assertAiSubscriptionActive } from './subscription';
 import {
@@ -427,6 +428,41 @@ export async function runAiTurn(params: {
     pendingConfirmations: [],
   };
 
+  let resolvedName = params.actor.name;
+  let canonicalActorKey = params.actor.barberId
+    ? `barber:${params.actor.barberId}`
+    : params.actor.email && !params.actor.email.endsWith('@telegram.local')
+      ? `email:${params.actor.email.toLowerCase()}`
+      : params.actor.ownerKey;
+
+  if (params.actor.barberId) {
+    const { rows: bRows } = await pool
+      .query<{ name: string }>(`SELECT name FROM barbers WHERE id::text = $1 LIMIT 1`, [params.actor.barberId])
+      .catch(() => ({ rows: [] as { name: string }[] }));
+    if (bRows[0]?.name) resolvedName = String(bRows[0].name);
+  } else if (params.actor.email) {
+    // Якщо адмін/власник також є в staff з barber_id — обʼєднуємо веб і Telegram під одне імʼя
+    const { rows: stRows } = await pool
+      .query<{ name: string | null; barber_id: string | null }>(
+        `SELECT name, barber_id FROM staff WHERE lower(email) = lower($1) LIMIT 1`,
+        [params.actor.email]
+      )
+      .catch(() => ({ rows: [] as { name: string | null; barber_id: string | null }[] }));
+    if (stRows[0]?.barber_id) {
+      canonicalActorKey = `barber:${stRows[0].barber_id}`;
+    }
+    if (stRows[0]?.name) {
+      resolvedName = String(stRows[0].name);
+    }
+  }
+
+  const isDev =
+    Boolean(params.actor.isDev) ||
+    (await isDeveloperActor({
+      telegramChatId: params.actor.telegramChatId,
+      email: params.actor.email,
+    }));
+
   const aiOut = await runAiConversation(
     systemPrompt,
     history,
@@ -436,8 +472,10 @@ export async function runAiTurn(params: {
     },
     {
       channel: params.actor.channel === 'telegram' ? 'Telegram' : 'Веб-чат',
-      actorName: params.actor.name,
+      actorKey: canonicalActorKey,
+      actorName: resolvedName,
       actorRole: roleLabel(params.actor.role),
+      isDev,
     }
   );
 

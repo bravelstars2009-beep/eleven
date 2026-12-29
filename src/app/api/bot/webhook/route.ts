@@ -47,7 +47,13 @@ import {
   setAiSubscriptionUntil,
   type AiSubscriptionStatus,
 } from '@/lib/ai/subscription';
-import { getAiMonthlyBudgetStatus, setAiBudgetCapUah } from '@/lib/ai/budget';
+import {
+  buildDevStatsView,
+  getAiAnalyticsReport,
+  getAiMonthlyBudgetStatus,
+  setAiBudgetCapUah,
+  type AiStatsPeriod,
+} from '@/lib/ai/budget';
 import type { AiActorContext } from '@/lib/ai/tools';
 import {
   MONTHS_UK,
@@ -116,7 +122,7 @@ function staffReplyKeyboard(actor: BotActor): ReplyKeyboardButton[][] {
   return rows;
 }
 
-function toAiActor(chatId: string, actor: BotActor): AiActorContext {
+function toAiActor(chatId: string, actor: BotActor, isDev = false): AiActorContext {
   return {
     ownerKey: `tg:${chatId}`,
     email: actor.email || `tg-${chatId}@telegram.local`,
@@ -126,6 +132,7 @@ function toAiActor(chatId: string, actor: BotActor): AiActorContext {
     branchId: actor.branchId,
     channel: 'telegram',
     telegramChatId: chatId,
+    isDev,
   };
 }
 
@@ -1237,6 +1244,22 @@ async function handleCallback(query: any) {
     }
 
     const [, action, arg] = data.split(':');
+
+    if (action === 'stats') {
+      const period: AiStatsPeriod = arg === 'today' ? 'today' : arg === 'all' ? 'all' : 'month';
+      const report = await getAiAnalyticsReport(period);
+      const view = buildDevStatsView(report);
+      await answerCallback(query.id, 'Оновлено');
+      if (messageId) {
+        await editMessageText(chatId, messageId, view.text, view.keyboard).catch(() =>
+          sendMessage(chatId, view.text, view.keyboard)
+        );
+      } else {
+        await sendMessage(chatId, view.text, view.keyboard);
+      }
+      return;
+    }
+
     let nextStatus = await getAiSubscriptionStatus({ notifyDev: false });
     let toast = 'Оновлено';
 
@@ -1737,8 +1760,26 @@ export async function POST(request: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    // ─── Приватна аналітика витрат по майстрах та піків за хвилину ВИКЛЮЧНО для @MitsuSane (/stats) ───
+    if (/^\/(?:stats|analytics)(?:@\w+)?(?:\s+.*)?$/i.test(text) && (await isDeveloperTelegram(chatId, from?.username))) {
+      const arg = text.replace(/^\/(?:stats|analytics)(?:@\w+)?/i, '').trim().toLowerCase();
+      const period: AiStatsPeriod =
+        arg === 'today' || arg === 'день' || arg === 'сьогодні'
+          ? 'today'
+          : arg === 'all' || arg === 'все' || arg === 'весь'
+            ? 'all'
+            : 'month';
+      const report = await getAiAnalyticsReport(period);
+      const view = buildDevStatsView(report);
+      await sendMessage(chatId, view.text, view.keyboard);
+      return NextResponse.json({ ok: true });
+    }
+
     // ─── Перевіряємо, чи це майстер / адмін ───
-    const actor = await resolveBotActor(chatId, from);
+    const [actor, isDev] = await Promise.all([
+      resolveBotActor(chatId, from),
+      isDeveloperTelegram(chatId, from?.username),
+    ]);
 
     const STAFF_MENU_BUTTONS = [
       '📅 Сьогодні',
@@ -1861,10 +1902,17 @@ export async function POST(request: Request) {
           return NextResponse.json({ ok: true });
         }
         await sendChatAction(chatId, 'typing').catch(() => {});
+        const voiceActorKey = actor.ownBarberId
+          ? `barber:${actor.ownBarberId}`
+          : actor.email && !actor.email.endsWith('@telegram.local')
+            ? `email:${actor.email.toLowerCase()}`
+            : `tg:${chatId}`;
         const voiceDebug = {
           channel: 'Telegram (голос)',
+          actorKey: voiceActorKey,
           actorName: actor.name,
           actorRole: roleLabel(actor.role),
+          isDev,
         };
         try {
           await assertAiSubscriptionActive();
@@ -1895,7 +1943,7 @@ export async function POST(request: Request) {
 
           await sendChatAction(chatId, 'typing').catch(() => {});
           const result = await runAiTurn({
-            actor: toAiActor(chatId, actor),
+            actor: toAiActor(chatId, actor, isDev),
             message: transcript,
           });
           const actionFooter =
@@ -1946,7 +1994,7 @@ export async function POST(request: Request) {
         await sendChatAction(chatId, 'typing').catch(() => {});
         try {
           const result = await runAiTurn({
-            actor: toAiActor(chatId, actor),
+            actor: toAiActor(chatId, actor, isDev),
             message: text,
           });
           const actionFooter =
