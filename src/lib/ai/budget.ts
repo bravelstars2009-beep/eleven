@@ -135,7 +135,7 @@ export async function setAiBudgetCapUah(capUah: number | null): Promise<number |
   return val === 'off' ? null : Number(val);
 }
 
-/** Повертає витрату салону за поточний місяць (тести @MitsuSane з is_dev=true НЕ враховуються). */
+/** Повертає реальну витрату по ключу за місяць (для жорсткого ліміту 50 грн рахуються ВСІ виклики API). */
 export async function getAiMonthlyBudgetStatus(): Promise<AiBudgetStatus> {
   await ensureSchema();
   const month = salonNow().date.slice(0, 7);
@@ -153,14 +153,14 @@ export async function getAiMonthlyBudgetStatus(): Promise<AiBudgetStatus> {
       }>(
         `SELECT
            COUNT(*)::text AS requests,
-           COUNT(*) FILTER (WHERE is_user_turn)::text AS messages,
+           COUNT(*) FILTER (WHERE is_user_turn AND is_dev = false)::text AS messages,
            COALESCE(SUM(input_tokens), 0)::text AS input_tokens,
            COALESCE(SUM(cached_tokens), 0)::text AS cached_tokens,
            COALESCE(SUM(output_tokens), 0)::text AS output_tokens,
            COALESCE(SUM(audio_tokens), 0)::text AS audio_tokens,
            COALESCE(SUM(cost_usd), 0)::text AS cost_usd
          FROM ai_usage_events
-         WHERE month = $1 AND is_dev = false`,
+         WHERE month = $1`,
         [month]
       )
       .catch(() => ({ rows: [] as Array<Record<string, string>> })),
@@ -187,9 +187,21 @@ export async function getAiMonthlyBudgetStatus(): Promise<AiBudgetStatus> {
   };
 }
 
+function budgetAlertKeyboard(currentCap: number): InlineButton[][] {
+  const nextCap = Math.min(10000, currentCap + 25);
+  return [
+    [{ text: '📊 Хто витратив? (/stats)', callback_data: 'devsub:stats:month' }],
+    [
+      { text: `➕ Підняти до ${nextCap} грн`, callback_data: `devsub:budget:${nextCap}` },
+      { text: '🔓 Зняти ліміт (Free)', callback_data: 'devsub:budget:off' },
+    ],
+  ];
+}
+
 /**
  * Записує кожен виклик API з привʼязкою до співробітника, хвилини та каналу.
- * Події від @MitsuSane позначаються is_dev=true і НЕ впливають на бюджет та звіти салону.
+ * Події від @MitsuSane позначаються is_dev=true (не потрапляють у звіт по майстрах /stats),
+ * але загальний 50-гривневий ліміт рахує ВСІ реальні виклики API, щоб не вийти за бюджет.
  */
 export async function recordAiUsage(params: {
   model: string;
@@ -246,14 +258,12 @@ export async function recordAiUsage(params: {
       ]
     );
 
-    if (isDev) return;
-
     const status = await getAiMonthlyBudgetStatus();
     if (status.capUah === null) return;
 
     const pct = Math.round((status.costUah / status.capUah) * 100);
     if (pct >= 80 && pct < 100) {
-      const warnKey = `ai_budget_warn80_${month}`;
+      const warnKey = `ai_budget_warn80_${month}_${status.capUah}`;
       const { rowCount } = await pool.query(
         `INSERT INTO site_settings (key, value) VALUES ($1, 'sent') ON CONFLICT (key) DO NOTHING`,
         [warnKey]
@@ -261,13 +271,13 @@ export async function recordAiUsage(params: {
       if (rowCount) {
         void notifyDeveloperOnly(
           `💸 <b>Eleven AI · Бюджет API (${escapeHtml(month)})</b>\n\n` +
-            `Салон використав <b>${pct}%</b> ліміту: <b>~${status.costUah.toFixed(1)} грн</b> із ${status.capUah} грн (${status.messages} смс).\n` +
-            `Деталі по кожному майстру: /stats`,
-          warnKey
+            `Використано <b>${pct}%</b> ліміту: <b>~${status.costUah.toFixed(1)} грн</b> із ${status.capUah} грн (${status.messages} смс салону).`,
+          warnKey,
+          budgetAlertKeyboard(status.capUah)
         );
       }
     } else if (pct >= 100) {
-      const stopKey = `ai_budget_stop100_${month}`;
+      const stopKey = `ai_budget_stop100_${month}_${status.capUah}`;
       const { rowCount } = await pool.query(
         `INSERT INTO site_settings (key, value) VALUES ($1, 'sent') ON CONFLICT (key) DO NOTHING`,
         [stopKey]
@@ -275,10 +285,11 @@ export async function recordAiUsage(params: {
       if (rowCount) {
         void notifyDeveloperOnly(
           `🛑 <b>Eleven AI · Досягнуто ліміт бюджету (${status.capUah} грн/міс)</b>\n\n` +
-            `Витрата салону за ${escapeHtml(month)}: <b>~${status.costUah.toFixed(1)} грн</b> (~$${status.costUsd.toFixed(2)}, ${status.messages} смс).\n` +
-            `Запити персоналу автоматично зупинено.\n\n` +
-            `Аналітика: /stats · Змінити ліміт: <code>/budget 80</code> або <code>/budget off</code>.`,
-          stopKey
+            `Витрата за ${escapeHtml(month)}: <b>~${status.costUah.toFixed(1)} грн</b> (~$${status.costUsd.toFixed(2)}).\n` +
+            `Усі запити до API автоматично зупинено (у т.ч. твої), щоб не списати зайвого.\n\n` +
+            `1-го числа лічильник обнулиться сам, або керуй кнопками нижче:`,
+          stopKey,
+          budgetAlertKeyboard(status.capUah)
         );
       }
     }
@@ -287,19 +298,17 @@ export async function recordAiUsage(params: {
   }
 }
 
-/** Перевіряє місячний ліміт у грн (для @MitsuSane перевірка пропускається). */
-export async function checkAiBudgetExceeded(isDev = false): Promise<{ exceeded: boolean; status: AiBudgetStatus }> {
+/** Перевіряє жорсткий місячний ліміт у грн для ВСІХ (включно з @MitsuSane, щоб не витратити зайвого). */
+export async function checkAiBudgetExceeded(): Promise<{ exceeded: boolean; status: AiBudgetStatus }> {
   const status = await getAiMonthlyBudgetStatus();
-  if (isDev) {
-    return { exceeded: false, status };
-  }
-  if (status.exceeded) {
+  if (status.exceeded && status.capUah !== null) {
     const today = salonNow().date;
     void notifyDeveloperOnly(
-      `🛑 <b>Eleven AI заблоковано лімітом бюджету</b>\n\n` +
-        `За ${escapeHtml(status.month)} салон витратив ~<b>${status.costUah.toFixed(1)} грн</b> (ліміт: ${status.capUah} грн).\n` +
-        `Дивитись по майстрах: /stats · Підняти: <code>/budget 80</code> або <code>/budget off</code>.`,
-      `ai-budget-blocked:${today}`
+      `🛑 <b>Eleven AI зупинено лімітом бюджету (${status.capUah} грн/міс)</b>\n\n` +
+        `За ${escapeHtml(status.month)} витрачено ~<b>${status.costUah.toFixed(1)} грн</b>.\n` +
+        `Подивитися, хто витратив, або змінити ліміт:`,
+      `ai-budget-blocked:${today}:${status.capUah}`,
+      budgetAlertKeyboard(status.capUah)
     );
   }
   return { exceeded: status.exceeded, status };
@@ -495,7 +504,7 @@ export function buildDevStatsView(report: AiAnalyticsReport): {
 } {
   const lines: string[] = [
     `📊 <b>Eleven AI · Аналітика (${escapeHtml(report.periodLabel)})</b>`,
-    `<i>Тести @MitsuSane автоматично виключені зі статистики й бюджету.</i>`,
+    `<i>@MitsuSane не входить у список майстрів (ліміт бюджету захищає всі виклики API).</i>`,
     ``,
   ];
 

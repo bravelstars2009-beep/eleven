@@ -640,7 +640,7 @@ export async function runAiConversation(
   debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   await assertAiSubscriptionActive();
-  const budget = await checkAiBudgetExceeded(Boolean(debug?.isDev));
+  const budget = await checkAiBudgetExceeded();
   if (budget.exceeded) {
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
@@ -745,7 +745,7 @@ export async function transcribeAudio(params: {
   debug?: AiDebugContext;
 }): Promise<string> {
   await assertAiSubscriptionActive();
-  const budget = await checkAiBudgetExceeded(Boolean(params.debug?.isDev));
+  const budget = await checkAiBudgetExceeded();
   if (budget.exceeded) {
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
