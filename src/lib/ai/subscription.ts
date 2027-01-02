@@ -90,7 +90,12 @@ async function upsertSetting(key: string, value: string): Promise<void> {
 /** Будує текст та інлайн-кнопки керування підпискою і бюджетом виключно для @MitsuSane. */
 export function buildDevSubscriptionView(
   status: AiSubscriptionStatus,
-  extra?: { budget?: AiBudgetStatus; currentModel?: string }
+  extra?: {
+    budget?: AiBudgetStatus;
+    currentModel?: string;
+    activeProvider?: 'gemini' | 'openai' | null;
+    hasOpenAiBackup?: boolean;
+  }
 ): {
   text: string;
   keyboard: InlineButton[][];
@@ -117,11 +122,18 @@ export function buildDevSubscriptionView(
     `• <b>Доступ персоналу:</b> ${status.active ? 'відкрито (веб + Telegram)' : 'заблоковано (виводить запит на оплату)'}`,
   ];
 
+  const isInferwayOrOpenAi = extra?.activeProvider === 'openai';
   const lowModel = String(extra?.currentModel || '').toLowerCase();
-  const isEco = lowModel.includes('3.1-flash-lite') || lowModel.includes('2.5-flash-lite');
+  const isEco = !isInferwayOrOpenAi && (lowModel.includes('3.1-flash-lite') || lowModel.includes('2.5-flash-lite'));
   if (extra?.currentModel) {
     lines.push(
-      `• <b>Режим API:</b> ${isEco ? `⚡ Економ (<code>${escapeHtml(extra.currentModel)}</code>)` : `⚖️ Стандарт (<code>${escapeHtml(extra.currentModel)}</code>)`}`
+      `• <b>Режим API:</b> ${
+        isInferwayOrOpenAi
+          ? `🚀 Шлюз (<code>${escapeHtml(extra.currentModel)}</code> · автозаміна ключів)`
+          : isEco
+            ? `⚡ Економ (<code>${escapeHtml(extra.currentModel)}</code>)`
+            : `⚖️ Стандарт (<code>${escapeHtml(extra.currentModel)}</code>)`
+      }`
     );
   }
   if (extra?.budget) {
@@ -154,10 +166,16 @@ export function buildDevSubscriptionView(
   ];
 
   if (extra?.budget || extra?.currentModel) {
+    const modeBtn: InlineButton = isInferwayOrOpenAi
+      ? { text: '🔁 На резерв (Gemini)', callback_data: 'devsub:mode:std' }
+      : extra?.hasOpenAiBackup
+        ? { text: '🚀 На Inferway (Qwen)', callback_data: 'devsub:mode:inferway' }
+        : isEco
+          ? { text: '⚖️ Стандарт (3.5 Lite)', callback_data: 'devsub:mode:std' }
+          : { text: '⚡ Економ (3.1 Lite)', callback_data: 'devsub:mode:eco' };
+
     keyboard.push([
-      isEco
-        ? { text: '⚖️ Стандарт (3.5 Lite)', callback_data: 'devsub:mode:std' }
-        : { text: '⚡ Економ (3.1 Lite)', callback_data: 'devsub:mode:eco' },
+      modeBtn,
       extra?.budget?.capUah !== null
         ? { text: '🔓 Зняти ліміт грн', callback_data: 'devsub:budget:off' }
         : { text: '🛡 Ліміт 50 грн', callback_data: 'devsub:budget:50' },

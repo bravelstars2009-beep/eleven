@@ -99,7 +99,12 @@ async function renderDevSubView(status?: AiSubscriptionStatus) {
     summary.activeProvider === 'openai'
       ? summary.model
       : normalizeGeminiModel(summary.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
-  return buildDevSubscriptionView(subStatus, { budget, currentModel });
+  return buildDevSubscriptionView(subStatus, {
+    budget,
+    currentModel,
+    activeProvider: summary.activeProvider,
+    hasOpenAiBackup: summary.openai.configured,
+  });
 }
 
 interface BotActor {
@@ -1296,13 +1301,35 @@ async function handleCallback(query: any) {
       nextStatus = await setAiSubscriptionUntil('unlimited');
       toast = '♾ Увімкнено безлімітний доступ';
     } else if (action === 'mode') {
-      const targetModel = arg === 'eco' ? ECONOMY_GEMINI_MODEL : '';
-      await db.query(
-        `INSERT INTO site_settings (key, value) VALUES ('ai_model', $1)
-         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
-        [targetModel]
-      );
-      toast = arg === 'eco' ? '⚡ Увімкнено Економ (3.1 Flash-Lite)' : '⚖️ Увімкнено Стандарт (3.5 Flash-Lite)';
+      if (arg === 'inferway') {
+        const pairs: [string, string][] = [
+          ['ai_provider', 'openai'],
+          ['ai_base_url', 'https://api.inferway.ai/v1'],
+          ['ai_model', 'qwen/qwen4-35b-a3b-uncensored'],
+        ];
+        for (const [k, v] of pairs) {
+          await db.query(
+            `INSERT INTO site_settings (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+            [k, v]
+          );
+        }
+        toast = '🚀 Увімкнено Inferway (Qwen · автозаміна ключів)';
+      } else {
+        const targetModel = arg === 'eco' ? ECONOMY_GEMINI_MODEL : '';
+        const pairs: [string, string][] = [
+          ['ai_provider', 'gemini'],
+          ['ai_model', targetModel],
+        ];
+        for (const [k, v] of pairs) {
+          await db.query(
+            `INSERT INTO site_settings (key, value) VALUES ($1, $2)
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+            [k, v]
+          );
+        }
+        toast = arg === 'eco' ? '⚡ Увімкнено Gemini (3.1 Flash-Lite)' : '⚖️ Увімкнено Gemini (3.5 Flash-Lite)';
+      }
     } else if (action === 'budget') {
       if (arg === 'off') {
         await setAiBudgetCapUah(null);
