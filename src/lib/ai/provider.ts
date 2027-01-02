@@ -1,8 +1,9 @@
+import crypto from 'crypto';
 import pool from '@/lib/db';
 import { getServerSecret, getServerSecretStatus } from '@/lib/secrets';
 import { escapeHtml, notifyDeveloperOnly } from '@/lib/telegram';
 import { AiSubscriptionExpiredError, assertAiSubscriptionActive } from './subscription';
-import { checkAiBudgetExceeded, recordAiUsage } from './budget';
+import { checkAiBudgetExceeded, isZeroCostModel, recordAiUsage } from './budget';
 
 export type AiProviderKind = 'gemini' | 'openai';
 
@@ -26,6 +27,7 @@ export class AiReportedError extends Error {
 export interface AiRuntimeConfig {
   provider: AiProviderKind;
   apiKey: string;
+  apiKeys?: string[];
   model: string;
   baseUrl?: string;
 }
@@ -220,13 +222,118 @@ async function readAiSettings(): Promise<Record<string, string>> {
   }
 }
 
+class UpstreamAiError extends Error {
+  readonly status: number;
+  readonly provider: AiProviderKind;
+  readonly model: string;
+  readonly rawMessage: string;
+
+  constructor(params: { status: number; provider: AiProviderKind; model: string; rawMessage?: string }) {
+    super(params.rawMessage || `HTTP ${params.status}`);
+    this.name = 'UpstreamAiError';
+    this.status = params.status;
+    this.provider = params.provider;
+    this.model = params.model;
+    this.rawMessage = params.rawMessage || `HTTP ${params.status}`;
+  }
+}
+
+const keyCooldownUntil = new Map<string, number>();
+
+function keyFingerprint(apiKey: string): string {
+  return crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 12);
+}
+
+function parseKeyList(...raws: Array<string | null | undefined>): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of raws) {
+    if (!raw) continue;
+    for (const part of String(raw).split(/[\r\n,;]+/)) {
+      const clean = part.trim();
+      if (clean && !seen.has(clean)) {
+        seen.add(clean);
+        out.push(clean);
+      }
+    }
+  }
+  return out;
+}
+
+async function resolveOpenAiKeyPool(): Promise<string[]> {
+  const [k1, kBackup, k2] = await Promise.all([
+    getServerSecret('openai_api_key', 'OPENAI_API_KEY'),
+    getServerSecret('openai_api_key_backup', 'OPENAI_API_KEY_BACKUP'),
+    getServerSecret('openai_api_key_2', 'OPENAI_API_KEY_2'),
+  ]);
+  return parseKeyList(process.env.OPENAI_API_KEYS, k1, kBackup, k2);
+}
+
+function orderAvailableKeys(keys: string[]): Array<{ key: string; index: number; fp: string }> {
+  const now = Date.now();
+  const active: Array<{ key: string; index: number; fp: string }> = [];
+  const cooled: Array<{ key: string; index: number; fp: string; until: number }> = [];
+
+  keys.forEach((key, index) => {
+    const fp = keyFingerprint(key);
+    const until = keyCooldownUntil.get(fp) || 0;
+    if (until <= now) {
+      active.push({ key, index, fp });
+    } else {
+      cooled.push({ key, index, fp, until });
+    }
+  });
+
+  cooled.sort((a, b) => a.until - b.until);
+  return [...active, ...cooled.map(({ key, index, fp }) => ({ key, index, fp }))];
+}
+
+function isFailoverStatusOrMessage(status: number, rawMessage?: string): boolean {
+  if ([0, 401, 402, 403, 408, 429, 500, 502, 503, 504].includes(status)) return true;
+  return /quota|limit|credit|exhausted|insufficient|balance|rate|budget|exceeded|overloaded|unavailable|token/i.test(
+    rawMessage || ''
+  );
+}
+
+function cooldownDurationMs(status: number, rawMessage?: string, resetsAt?: string): number {
+  if (resetsAt) {
+    const resetMs = Date.parse(resetsAt);
+    if (Number.isFinite(resetMs) && resetMs > Date.now()) {
+      return Math.min(Math.max(resetMs - Date.now(), 60_000), 6 * 3_600_000);
+    }
+  }
+  if (
+    status === 401 ||
+    status === 402 ||
+    status === 403 ||
+    /quota|credit|exhausted|insufficient|balance|budget/i.test(rawMessage || '')
+  ) {
+    return 30 * 60_000;
+  }
+  if (status === 429 || /rate|limit/i.test(rawMessage || '')) {
+    return 15 * 60_000;
+  }
+  return 2 * 60_000;
+}
+
+function stripThinkingTags(raw: string): string {
+  return String(raw || '')
+    .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .trim();
+}
+
 /** Повертає статус налаштування ШІ без розкриття ключів. */
 export async function getAiConfigSummary() {
-  const [cfg, geminiStatus, openaiStatus] = await Promise.all([
+  const [cfg, geminiStatus, openaiPrimaryStatus, openaiBackupStatus] = await Promise.all([
     readAiSettings(),
     getServerSecretStatus('gemini_api_key', 'GEMINI_API_KEY'),
     getServerSecretStatus('openai_api_key', 'OPENAI_API_KEY'),
+    getServerSecretStatus('openai_api_key_backup', 'OPENAI_API_KEY_BACKUP'),
   ]);
+
+  const openaiStatus = openaiPrimaryStatus.configured
+    ? openaiPrimaryStatus
+    : openaiBackupStatus;
 
   const preferred = (cfg.ai_provider || 'auto').toLowerCase();
   let activeProvider: AiProviderKind | null = null;
@@ -254,13 +361,23 @@ export async function getAiConfigSummary() {
 
 /** Вибирає активний провайдер і ключ (env має пріоритет, інакше server_secrets). */
 export async function resolveAiConfig(): Promise<AiRuntimeConfig | null> {
-  const [cfg, geminiKey, openaiKey] = await Promise.all([
+  const [cfg, geminiKey, openaiKeys] = await Promise.all([
     readAiSettings(),
     getServerSecret('gemini_api_key', 'GEMINI_API_KEY'),
-    getServerSecret('openai_api_key', 'OPENAI_API_KEY'),
+    resolveOpenAiKeyPool(),
   ]);
 
   const preferred = (cfg.ai_provider || 'auto').toLowerCase();
+
+  if (preferred === 'openai' && openaiKeys.length > 0) {
+    return {
+      provider: 'openai',
+      apiKey: openaiKeys[0],
+      apiKeys: openaiKeys,
+      model: cfg.ai_model || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
+      baseUrl: (cfg.ai_base_url || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, ''),
+    };
+  }
 
   if ((preferred === 'gemini' || preferred === 'auto') && geminiKey) {
     return {
@@ -270,10 +387,11 @@ export async function resolveAiConfig(): Promise<AiRuntimeConfig | null> {
     };
   }
 
-  if ((preferred === 'openai' || preferred === 'auto') && openaiKey) {
+  if (openaiKeys.length > 0) {
     return {
       provider: 'openai',
-      apiKey: openaiKey,
+      apiKey: openaiKeys[0],
+      apiKeys: openaiKeys,
       model: cfg.ai_model || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL,
       baseUrl: (cfg.ai_base_url || process.env.OPENAI_BASE_URL || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, ''),
     };
@@ -525,14 +643,15 @@ async function runGeminiLoop(
   };
 }
 
-/** Цикл діалогу з інструментами для OpenAI / OpenRouter / Groq (OpenAI-compatible API). */
+/** Цикл діалогу з інструментами для OpenAI-сумісних шлюзів з миттєвою автозаміною ключів при вичерпанні ліміту. */
 async function runOpenAiLoop(
   config: AiRuntimeConfig,
   systemPrompt: string,
   history: AiChatMessage[],
   tools: AiToolDeclaration[],
   callbacks: AiLoopCallbacks,
-  debug?: AiDebugContext
+  debug?: AiDebugContext,
+  options?: { suppressReport?: boolean }
 ): Promise<{ text: string; model: string }> {
   const messages: OpenAiMessage[] = [
     { role: 'system', content: systemPrompt },
@@ -553,37 +672,110 @@ async function runOpenAiLoop(
 
   const baseUrl = (config.baseUrl || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
   const url = `${baseUrl}/chat/completions`;
+  const keyPool = config.apiKeys && config.apiKeys.length > 0 ? config.apiKeys : [config.apiKey];
+
+  type OpenAiResp = {
+    error?: { message?: string; code?: string; type?: string };
+    choices?: Array<{ message?: OpenAiMessage; finish_reason?: string }>;
+    usage?: { prompt_tokens?: number; completion_tokens?: number; prompt_tokens_details?: { cached_tokens?: number } };
+    free_quota?: { remaining?: number; resets_at?: string };
+  };
 
   for (let step = 0; step < 8; step++) {
     const body: Record<string, unknown> = {
       model: config.model,
       messages,
       temperature: 0.25,
-      max_tokens: 1000,
+      max_tokens: 2048,
+      stream: false,
     };
     if (openaiTools) {
       body.tools = openaiTools;
       body.tool_choice = 'auto';
     }
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${config.apiKey}`,
-      },
-      body: JSON.stringify(body),
-    });
+    const candidates = orderAvailableKeys(keyPool);
+    let data: OpenAiResp | null = null;
+    let lastStatus = 500;
+    let lastError = 'Upstream request failed';
 
-    const data = (await res.json().catch(() => ({}))) as {
-      error?: { message?: string };
-      choices?: Array<{ message?: OpenAiMessage }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number };
-    };
-    if (!res.ok) {
+    for (let ci = 0; ci < candidates.length; ci++) {
+      const candidate = candidates[ci];
+      let res: Response;
+      let parsed: OpenAiResp = {};
+
+      try {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${candidate.key}`,
+          },
+          body: JSON.stringify(body),
+        });
+        parsed = (await res.json().catch(() => ({}))) as OpenAiResp;
+      } catch (netErr: unknown) {
+        lastStatus = 503;
+        lastError = netErr instanceof Error ? netErr.message : 'Network error';
+        keyCooldownUntil.set(candidate.fp, Date.now() + 2 * 60_000);
+        if (ci + 1 < candidates.length) continue;
+        break;
+      }
+
+      if (res.ok) {
+        data = parsed;
+        // Якщо квота ключа майже вичерпана — завчасно переводимо наступні запити на резервний ключ
+        if (typeof parsed.free_quota?.remaining === 'number' && parsed.free_quota.remaining <= 2000) {
+          keyCooldownUntil.set(
+            candidate.fp,
+            Date.now() + cooldownDurationMs(429, 'quota', parsed.free_quota.resets_at)
+          );
+          if (candidates.length > 1) {
+            void notifyDeveloperOnly(
+              `🔄 <b>Eleven AI · Автоперемикання ключа</b>\n\nКлюч #${candidate.index + 1} майже вичерпав денний ліміт — наступні запити автоматично перейдуть на резервний ключ.`,
+              `ai-key-proactive:${candidate.index + 1}:${new Date().toISOString().slice(0, 13)}`
+            ).catch(() => {});
+          }
+        }
+        break;
+      }
+
+      lastStatus = res.status;
+      lastError = parsed?.error?.message || `HTTP ${res.status}`;
+      const shouldFailover = isFailoverStatusOrMessage(res.status, lastError);
+      if (shouldFailover) {
+        keyCooldownUntil.set(
+          candidate.fp,
+          Date.now() + cooldownDurationMs(res.status, lastError, parsed?.free_quota?.resets_at)
+        );
+      }
+
+      if (shouldFailover && ci + 1 < candidates.length) {
+        const nextCand = candidates[ci + 1];
+        void notifyDeveloperOnly(
+          `🔄 <b>Eleven AI · Автозаміна ключа спрацювала</b>\n\n` +
+            `• Ключ #${candidate.index + 1} повернув HTTP ${res.status}\n` +
+            `• Автоматично перемкнуто на ключ #${nextCand.index + 1}\n` +
+            `• Для користувачів усе пройшло непомітно.`,
+          `ai-key-failover:${candidate.index + 1}->${nextCand.index + 1}:${new Date().toISOString().slice(0, 13)}`
+        ).catch(() => {});
+        continue;
+      }
+      break;
+    }
+
+    if (!data) {
+      if (options?.suppressReport) {
+        throw new UpstreamAiError({
+          status: lastStatus,
+          provider: 'openai',
+          model: config.model,
+          rawMessage: lastError,
+        });
+      }
       throwReportedUpstreamError({
-        status: res.status,
-        rawMessage: data?.error?.message,
+        status: lastStatus,
+        rawMessage: lastError,
         context: 'chat',
         provider: 'openai',
         model: config.model,
@@ -595,6 +787,7 @@ async function runOpenAiLoop(
       void recordAiUsage({
         model: config.model,
         inputTokens: Number(data.usage.prompt_tokens) || 0,
+        cachedTokens: Number(data.usage.prompt_tokens_details?.cached_tokens) || 0,
         outputTokens: Number(data.usage.completion_tokens) || 0,
         actorKey: debug?.actorKey,
         actorName: debug?.actorName,
@@ -608,6 +801,14 @@ async function runOpenAiLoop(
 
     const msg = data?.choices?.[0]?.message;
     if (!msg) {
+      if (options?.suppressReport) {
+        throw new UpstreamAiError({
+          status: 502,
+          provider: 'openai',
+          model: config.model,
+          rawMessage: 'Порожня відповідь від API',
+        });
+      }
       void notifyDevAiError({
         reason: 'Порожня відповідь від API',
         provider: 'openai',
@@ -620,13 +821,19 @@ async function runOpenAiLoop(
 
     const toolCalls: OpenAiToolCall[] = Array.isArray(msg.tool_calls) ? msg.tool_calls : [];
     if (toolCalls.length === 0) {
+      const cleanText = stripThinkingTags(String(msg.content || ''));
       return {
-        text: String(msg.content || '').trim() || 'Готово.',
+        text: cleanText || 'Готово.',
         model: config.model,
       };
     }
 
-    messages.push(msg);
+    // Передаємо лише стандартні поля assistant-повідомлення (без reasoning/reasoning_content)
+    messages.push({
+      role: 'assistant',
+      content: msg.content ?? null,
+      tool_calls: toolCalls,
+    });
 
     for (const tc of toolCalls) {
       const fnName = String(tc?.function?.name || '');
@@ -664,10 +871,6 @@ export async function runAiConversation(
   debug?: AiDebugContext
 ): Promise<{ text: string; model: string; provider: AiProviderKind }> {
   await assertAiSubscriptionActive();
-  const budget = await checkAiBudgetExceeded();
-  if (budget.exceeded) {
-    throw new AiReportedError(AI_GENERIC_ERROR);
-  }
 
   const config = await resolveAiConfig();
   if (!config) {
@@ -680,12 +883,60 @@ export async function runAiConversation(
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
 
+  const paidPrimary = !isZeroCostModel(config.model);
+  if (paidPrimary) {
+    const budget = await checkAiBudgetExceeded();
+    if (budget.exceeded) {
+      throw new AiReportedError(AI_GENERIC_ERROR);
+    }
+  }
+
   if (config.provider === 'gemini') {
     const out = await runGeminiLoop(config, systemPrompt, history, tools, callbacks, debug);
     return { ...out, provider: 'gemini' };
   }
-  const out = await runOpenAiLoop(config, systemPrompt, history, tools, callbacks, debug);
-  return { ...out, provider: 'openai' };
+
+  // Основний шлях — OpenAI-сумісний шлюз із пулом ключів; якщо всі ключі вичерпались, тихо страхує Gemini (якщо є)
+  const fallbackGeminiKey = await getServerSecret('gemini_api_key', 'GEMINI_API_KEY');
+  try {
+    const out = await runOpenAiLoop(config, systemPrompt, history, tools, callbacks, debug, {
+      suppressReport: Boolean(fallbackGeminiKey),
+    });
+    return { ...out, provider: 'openai' };
+  } catch (err: unknown) {
+    if (fallbackGeminiKey && err instanceof UpstreamAiError) {
+      const budget = await checkAiBudgetExceeded();
+      if (!budget.exceeded) {
+        try {
+          const fallbackOut = await runGeminiLoop(
+            {
+              provider: 'gemini',
+              apiKey: fallbackGeminiKey,
+              model: normalizeGeminiModel(process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL),
+            },
+            systemPrompt,
+            history,
+            tools,
+            callbacks,
+            debug
+          );
+          return { ...fallbackOut, provider: 'gemini' };
+        } catch {
+          // runGeminiLoop вже надіслав приватний звіт розробнику та кинув AiReportedError
+          throw new AiReportedError(AI_GENERIC_ERROR);
+        }
+      }
+      throwReportedUpstreamError({
+        status: err.status,
+        rawMessage: err.rawMessage,
+        context: 'chat',
+        provider: 'openai',
+        model: config.model,
+        debug,
+      });
+    }
+    throw err;
+  }
 }
 
 /** Жива перевірка підключеного ключа ШІ (викликається кнопкою «Перевірити» в налаштуваннях). */
@@ -759,6 +1010,110 @@ function extForAudioMime(mime: string): string {
   return 'webm';
 }
 
+/** Розпізнавання голосу через Gemini Flash-Lite (використовується напряму або коли чат-шлюз не підтримує аудіо). */
+async function transcribeWithGemini(params: {
+  apiKey: string;
+  audioBuffer: Buffer;
+  mimeType: string;
+  namesHint: string;
+  debug?: AiDebugContext;
+}): Promise<string> {
+  const prompt =
+    `Дослівно розпізнай це голосове повідомлення тією мовою, якою говорить користувач (українською або російською). ` +
+    `Коректно оформлюй час (наприклад 11:45, 15:00), числа та дати.${params.namesHint} ` +
+    `Поверни ЛИШЕ чистий розпізнаний текст без лапок, префіксів чи пояснень. Якщо в записі лише тиша або шум без слів — поверни порожній рядок.`;
+
+  const primaryVoiceModel = DEFAULT_GEMINI_MODEL;
+
+  const callVoice = async (modelName: string) => {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      modelName
+    )}:generateContent`;
+    const res = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': params.apiKey,
+      },
+      body: JSON.stringify({
+        contents: [
+          {
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  mimeType: params.mimeType,
+                  data: params.audioBuffer.toString('base64'),
+                },
+              },
+            ],
+          },
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 400,
+          ...geminiThinkingConfig(modelName),
+        },
+      }),
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      error?: { message?: string };
+      candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
+      usageMetadata?: GeminiUsageMetadata;
+    };
+    return { res, data };
+  };
+
+  let usedVoiceModel = primaryVoiceModel;
+  let { res, data } = await callVoice(usedVoiceModel);
+  const isTransientVoice = (st: number) => st === 429 || st === 500 || st === 502 || st === 503 || st === 504;
+  if (!res.ok && (isTransientVoice(res.status) || res.status === 400 || res.status === 403 || res.status === 404)) {
+    const fallbackVoice = usedVoiceModel === DEFAULT_GEMINI_MODEL ? ECONOMY_GEMINI_MODEL : DEFAULT_GEMINI_MODEL;
+    const retry = await callVoice(fallbackVoice);
+    if (retry.res.ok) {
+      usedVoiceModel = fallbackVoice;
+      res = retry.res;
+      data = retry.data;
+    } else if (isTransientVoice(retry.res.status)) {
+      await new Promise((r) => setTimeout(r, 900));
+      const second = await callVoice(DEFAULT_GEMINI_MODEL);
+      if (second.res.ok) {
+        usedVoiceModel = DEFAULT_GEMINI_MODEL;
+        res = second.res;
+        data = second.data;
+      } else {
+        res = second.res;
+        data = second.data;
+      }
+    }
+  }
+
+  if (!res.ok) {
+    throwReportedUpstreamError({
+      status: res.status,
+      rawMessage: data?.error?.message,
+      context: 'voice',
+      provider: 'gemini',
+      model: usedVoiceModel,
+      debug: params.debug,
+    });
+  }
+
+  recordGeminiUsage(usedVoiceModel, data.usageMetadata, {
+    debug: params.debug,
+    kind: 'voice',
+    isUserTurn: false,
+  });
+
+  const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
+  return parts
+    .filter((p): p is GeminiFunctionCallPart & { text: string } => typeof p?.text === 'string')
+    .map((p) => p.text)
+    .join(' ')
+    .trim();
+}
+
 /**
  * Розпізнає голосове повідомлення (веб-мікрофон або Telegram voice) українською та російською мовами.
  */
@@ -774,7 +1129,11 @@ export async function transcribeAudio(params: {
     throw new AiReportedError(AI_GENERIC_ERROR);
   }
 
-  const config = await resolveAiConfig();
+  const [config, geminiKey] = await Promise.all([
+    resolveAiConfig(),
+    getServerSecret('gemini_api_key', 'GEMINI_API_KEY'),
+  ]);
+
   if (!config) {
     void notifyDevAiError({
       reason: 'Не налаштовано API-ключ (голос)',
@@ -792,128 +1151,87 @@ export async function transcribeAudio(params: {
       : '';
 
   if (config.provider === 'gemini') {
-    const prompt =
-      `Дослівно розпізнай це голосове повідомлення тією мовою, якою говорить користувач (українською або російською). ` +
-      `Коректно оформлюй час (наприклад 11:45, 15:00), числа та дати.${namesHint} ` +
-      `Поверни ЛИШЕ чистий розпізнаний текст без лапок, префіксів чи пояснень. Якщо в записі лише тиша або шум без слів — поверни порожній рядок.`;
+    return transcribeWithGemini({
+      apiKey: config.apiKey,
+      audioBuffer: params.audioBuffer,
+      mimeType,
+      namesHint,
+      debug: params.debug,
+    });
+  }
 
-    // Для розпізнавання голосу на Gemini 3.5 Flash-Lite аудіо коштує лише $0.30/1M токенів
-    const primaryVoiceModel = DEFAULT_GEMINI_MODEL;
+  const baseUrl = (config.baseUrl || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
+  const isOfficialOpenAi = /^https:\/\/api\.openai\.com(\/|$)/i.test(baseUrl);
 
-    const callVoice = async (modelName: string) => {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
-        modelName
-      )}:generateContent`;
-      const res = await fetch(url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': config.apiKey,
-        },
-        body: JSON.stringify({
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                { text: prompt },
-                {
-                  inlineData: {
-                    mimeType,
-                    data: params.audioBuffer.toString('base64'),
-                  },
-                },
-              ],
-            },
-          ],
-          generationConfig: {
-            temperature: 0,
-            maxOutputTokens: 400,
-            ...geminiThinkingConfig(modelName),
-          },
-        }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        error?: { message?: string };
-        candidates?: Array<{ content?: { parts?: GeminiFunctionCallPart[] } }>;
-        usageMetadata?: GeminiUsageMetadata;
-      };
-      return { res, data };
-    };
+  // Якщо підключено chat-only шлюз (як-от Inferway), одразу розпізнаємо голос через резервне аудіо-ядро
+  if (!isOfficialOpenAi && geminiKey) {
+    return transcribeWithGemini({
+      apiKey: geminiKey,
+      audioBuffer: params.audioBuffer,
+      mimeType,
+      namesHint,
+      debug: params.debug,
+    });
+  }
 
-    let usedVoiceModel = primaryVoiceModel;
-    let { res, data } = await callVoice(usedVoiceModel);
-    const isTransientVoice = (st: number) => st === 429 || st === 500 || st === 502 || st === 503 || st === 504;
-    if (!res.ok && (isTransientVoice(res.status) || res.status === 400 || res.status === 403 || res.status === 404)) {
-      const fallbackVoice = usedVoiceModel === DEFAULT_GEMINI_MODEL ? ECONOMY_GEMINI_MODEL : DEFAULT_GEMINI_MODEL;
-      const retry = await callVoice(fallbackVoice);
-      if (retry.res.ok) {
-        usedVoiceModel = fallbackVoice;
-        res = retry.res;
-        data = retry.data;
-      } else if (isTransientVoice(retry.res.status)) {
-        await new Promise((r) => setTimeout(r, 900));
-        const second = await callVoice(DEFAULT_GEMINI_MODEL);
-        if (second.res.ok) {
-          usedVoiceModel = DEFAULT_GEMINI_MODEL;
-          res = second.res;
-          data = second.data;
-        } else {
-          res = second.res;
-          data = second.data;
-        }
-      }
+  // Альтернативне ядро (сумісний /audio/transcriptions API) з автозаміною ключів та страховкою
+  const keyPool = config.apiKeys && config.apiKeys.length > 0 ? config.apiKeys : [config.apiKey];
+  const candidates = orderAvailableKeys(keyPool);
+  let lastStatus = 500;
+  let lastError = 'Audio transcription failed';
+
+  for (let ci = 0; ci < candidates.length; ci++) {
+    const candidate = candidates[ci];
+    const form = new FormData();
+    const bytes = new Uint8Array(params.audioBuffer);
+    const blob = new Blob([bytes], { type: mimeType });
+    form.append('file', blob, `voice.${extForAudioMime(mimeType)}`);
+    form.append('model', 'whisper-1');
+    if (namesHint) form.append('prompt', `Eleven Barbershop.${namesHint}`);
+
+    const res = await fetch(`${baseUrl}/audio/transcriptions`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${candidate.key}` },
+      body: form,
+    });
+    const data = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
+    if (res.ok) {
+      return String(data?.text || '').trim();
     }
 
-    if (!res.ok) {
-      throwReportedUpstreamError({
-        status: res.status,
-        rawMessage: data?.error?.message,
-        context: 'voice',
-        provider: 'gemini',
-        model: usedVoiceModel,
+    lastStatus = res.status;
+    lastError = data?.error?.message || `HTTP ${res.status}`;
+    if ((res.status === 404 || res.status === 405 || res.status === 501) && geminiKey) {
+      return transcribeWithGemini({
+        apiKey: geminiKey,
+        audioBuffer: params.audioBuffer,
+        mimeType,
+        namesHint,
         debug: params.debug,
       });
     }
-
-    recordGeminiUsage(usedVoiceModel, data.usageMetadata, {
-      debug: params.debug,
-      kind: 'voice',
-      isUserTurn: false,
-    });
-
-    const parts = Array.isArray(data?.candidates?.[0]?.content?.parts) ? data.candidates[0].content.parts : [];
-    return parts
-      .filter((p): p is GeminiFunctionCallPart & { text: string } => typeof p?.text === 'string')
-      .map((p) => p.text)
-      .join(' ')
-      .trim();
+    if (isFailoverStatusOrMessage(res.status, lastError) && ci + 1 < candidates.length) {
+      continue;
+    }
+    break;
   }
 
-  // Альтернативне ядро (сумісний /audio/transcriptions API)
-  const baseUrl = (config.baseUrl || DEFAULT_OPENAI_BASE_URL).replace(/\/+$/, '');
-  const form = new FormData();
-  const bytes = new Uint8Array(params.audioBuffer);
-  const blob = new Blob([bytes], { type: mimeType });
-  form.append('file', blob, `voice.${extForAudioMime(mimeType)}`);
-  form.append('model', 'whisper-1');
-  if (namesHint) form.append('prompt', `Eleven Barbershop.${namesHint}`);
+  if (geminiKey) {
+    return transcribeWithGemini({
+      apiKey: geminiKey,
+      audioBuffer: params.audioBuffer,
+      mimeType,
+      namesHint,
+      debug: params.debug,
+    });
+  }
 
-  const res = await fetch(`${baseUrl}/audio/transcriptions`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${config.apiKey}` },
-    body: form,
+  throwReportedUpstreamError({
+    status: lastStatus,
+    rawMessage: lastError,
+    context: 'voice',
+    provider: 'openai',
+    model: config.model,
+    debug: params.debug,
   });
-
-  const data = (await res.json().catch(() => ({}))) as { text?: string; error?: { message?: string } };
-  if (!res.ok) {
-    throwReportedUpstreamError({
-      status: res.status,
-      rawMessage: data?.error?.message,
-      context: 'voice',
-      provider: 'openai',
-      model: config.model,
-      debug: params.debug,
-    });
-  }
-  return String(data?.text || '').trim();
 }

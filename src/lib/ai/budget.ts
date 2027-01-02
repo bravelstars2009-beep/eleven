@@ -75,6 +75,9 @@ interface ModelRatesPer1M {
 
 function ratesForModel(model: string): ModelRatesPer1M {
   const m = String(model || '').toLowerCase();
+  if (m.includes('qwen') || m.includes('inferway')) {
+    return { input: 0, cached: 0, audio: 0, output: 0 };
+  }
   if (m.includes('3.1-flash-lite')) {
     return { input: 0.25, cached: 0.025, audio: 0.50, output: 1.50 };
   }
@@ -91,6 +94,11 @@ function ratesForModel(model: string): ModelRatesPer1M {
     return { input: 0.15, cached: 0.075, audio: 0.60, output: 0.60 };
   }
   return { input: 0.30, cached: 0.03, audio: 0.30, output: 2.50 };
+}
+
+export function isZeroCostModel(model: string): boolean {
+  const r = ratesForModel(model);
+  return r.input === 0 && r.output === 0 && r.audio === 0;
 }
 
 export function estimateCallCostUsd(params: {

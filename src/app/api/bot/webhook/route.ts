@@ -31,6 +31,7 @@ import {
   AiReportedError,
   DEFAULT_GEMINI_MODEL,
   ECONOMY_GEMINI_MODEL,
+  getAiConfigSummary,
   normalizeGeminiModel,
   notifyDevAiError,
   transcribeAudio,
@@ -73,7 +74,7 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-const SITE_URL = process.env.NEXTAUTH_URL || 'https://eleven-studio.onrender.com';
+const SITE_URL = process.env.NEXTAUTH_URL || 'https://barbershop11eleven.com';
 
 const ADMIN_EMAILS = (process.env.ADMIN_EMAILS || 'vp4886408@gmail.com,eleven.barberwork@gmail.com')
   .split(',')
@@ -89,14 +90,15 @@ function formatAiReplyHtml(text: string): string {
 
 /** Збирає повну картку підписки, витрат API та економ-режиму виключно для @MitsuSane. */
 async function renderDevSubView(status?: AiSubscriptionStatus) {
-  const [subStatus, budget, modelRes] = await Promise.all([
+  const [subStatus, budget, summary] = await Promise.all([
     status ? Promise.resolve(status) : getAiSubscriptionStatus({ notifyDev: false }),
     getAiMonthlyBudgetStatus(),
-    db
-      .query<{ value: string }>(`SELECT value FROM site_settings WHERE key = 'ai_model' LIMIT 1`)
-      .catch(() => ({ rows: [] as { value: string }[] })),
+    getAiConfigSummary(),
   ]);
-  const currentModel = normalizeGeminiModel(modelRes.rows[0]?.value || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
+  const currentModel =
+    summary.activeProvider === 'openai'
+      ? summary.model
+      : normalizeGeminiModel(summary.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL);
   return buildDevSubscriptionView(subStatus, { budget, currentModel });
 }
 
